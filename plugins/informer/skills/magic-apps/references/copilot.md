@@ -214,7 +214,9 @@ chat.addToolApprovalResponse({ id: part.approval.id, approved: false, reason: 'T
 
 ### Tools that ask the person
 
-**2026.2.0+.** An attached App's `mcp/` tool can stop mid-call to ask the person for something (`ask()` / `askUrl()`, `mcp.md`). Send `elicitation` on every `_chat` request to say the page can show such questions; without it the tool fails with an error naming the question. With it, the tool's output **is** the question and the server ends the turn at that step:
+**2026.2.0+.** An attached App's `mcp/` tool can stop mid-call to ask the person for something (`ask()` / `askUrl()`, `mcp.md`). Send `elicitation` on every `_chat` request to say the page can show such questions; without it the tool fails with an error naming the question. With it, the tool's output **is** the question and the server ends the turn at that step (only a question from that tool's own call ends it; output of the same shape from anything else is plain output).
+
+**Only the person is asked.** The server honors `elicitation` only when the page's viewer is signed in as themselves. A page reached through a **share link** acts as the link's creator, and a `_chat` from the App's **server code** or an **App API key** acts for the person without them: for those, the tool fails just as if `elicitation` were missing. Give such a tool its values in `args` instead.
 
 ```ts
 // tool part, state 'output-available'
@@ -266,10 +268,12 @@ async function answerQuestion(part, answer) {   // answer: { action: 'accept', c
     apis:
       - POST /api/apps/*/tools/*/_answer
   ```
-- **Send `args` unchanged.** The state is bound to the person, App, tool and the call's arguments, and the chat's arguments include the `aiProgressMessage` the server adds to every tool. Anything else answers `400` *The requestState belongs to another tool call*; an expired or altered state answers `400` *Invalid or expired requestState*, and the fix is to call the tool again. `404` means the App isn't shared with the user or the tool isn't one of its `mcp/` tools.
+- **Send `args` unchanged.** The state is bound to the person, App, tool, the call's arguments and the channel the question came through (a question asked on this App's page is answered from this App's page), and the chat's arguments include the `aiProgressMessage` the server adds to every tool. Anything else answers `400` *The requestState belongs to another tool call*; an expired or altered state answers `400` *Invalid or expired requestState*, and the fix is to call the tool again. `404` means the App isn't shared with the user or the tool isn't one of its `mcp/` tools.
+- **Each state answers once.** Send it a second time (a double click, a retry after a lost response) and it answers `409` *This question was already answered: answer the question it led to, or call the tool again.* Disable the form once it is sent; if the response never came, call the tool again rather than resend.
+- **Answer from the page, as the viewer.** An answer sent by the App's server code or an App API key answers `403` *Only the person can answer a tool's question; an App cannot answer for them*.
 - **The answer carries the call's approval.** A tool that needed approval was approved before it asked; answering does not ask again.
 - **A tool that fails after the answer** comes back as `{ error }`, which goes in place of the question like any other output.
-- **An answer that doesn't fit the form** (a missing required field, a wrong type, a choice the form doesn't offer) comes back as the same question again.
+- **An answer that doesn't fit the form** (a missing required field, a wrong type, a choice the form doesn't offer, a string not in its `format`) comes back as the same question again, with a new `requestState`.
 - **The answered runs may ask only what the first request declared.** A page that sent `{ form: {} }` gets an error, not a URL question, later in the same call.
 - **The question is not the end of the conversation.** A reload mid-question restores a part whose `output` still holds `inputRequired`: show the question again, or, past 15 minutes, a card saying it expired, and let the user ask again.
 

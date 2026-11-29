@@ -236,7 +236,7 @@ agents:
 **2026.2.0+.** When the App has [skills](skills.md) (`mcp/skills/<name>/SKILL.md`), every agent of the App gets them with nothing to declare:
 
 - **A `## Skills` table** (name and `description` of each) is appended to the system prompt, after the assistant and toolkit instructions, telling the model to load a skill before a task it describes and follow it.
-- **A `loadSkill` tool:** `loadSkill({ skill })` returns the skill's `SKILL.md` followed by the list of its other files, and `loadSkill({ skill, file })` one of those files. `skill` is an enum of the visible skills; a file the skill doesn't list returns `{ error }` naming the ones it has.
+- **A `loadSkill` tool:** `loadSkill({ skill })` returns the skill's `SKILL.md` followed by the list of its other files, and `loadSkill({ skill, file })` one of those files. `skill` is an enum of the visible skills; a file the skill doesn't list returns `{ error }` naming the ones it has. A file over the agent's large-output threshold (at least 50,000 characters, more for a model with a larger context) returns `{ error }` with its size rather than the text: split it into smaller files the skill lists.
 - **Roles apply.** The agent sees the skills the user it acts as may see (`metadata.roles` against that user's App roles). When none are visible, there is no table and no `loadSkill`.
 - **An agent tool named `loadSkill` wins.** If the agent binds its own tool by that name, the App's skills are left out of that agent entirely (the server logs a warning).
 
