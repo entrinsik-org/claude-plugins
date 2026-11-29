@@ -1,5 +1,9 @@
 # App Accounts, Public Serving & Login (App API v2 origins)
 
+> **Load this reference when:** serving pages or routes to people who aren't signed in (`public: true`, `server/public/**`), giving the app its own sign-up/login (`accounts.issuers.local`, `/_auth/*`, password reset), OIDC sign-in (`/_auth/oidc/{name}`), "Sign in with Informer" (`/_auth/informer`), accepting other apps' users (`accounts.accept`), or reading the unified `request.user` / `request.roles`.
+>
+> **Not in this file:** a sign-in that leaves the App and comes back (`accounts.beginSignIn` / `finishSignIn`), forms another site posts (`config.crossSite`), signing and checking tokens (`keys:`, `jwt`), another site showing the App in a frame (`embedding:`, Allowed sites), and the LTI 1.3 gateway example — see `app-standards.md`. Token-gated machine callbacks — see `webhooks.md`.
+>
 > **Availability:** Informer **2026.2.0+**, on an origin-mode server. Per-app origins themselves are 2026.1.2+; the `accounts:` manifest block, `public: true`, `server/public/**`, and the `/_auth/*` routes described here do not exist before 2026.2.0, and there is no runtime fallback: an app that must install on older servers keeps its sign-in with Informer's own session and leaves this file alone.
 
 Everything in this file exists **only when the deployment serves apps from
@@ -40,13 +44,20 @@ public: true          # host page + compiled assets serve ANONYMOUSLY
 
 - Handlers under **`server/public/**`** dispatch without authentication at
   `/api/public/...` — the `/public` segment stays in the URL so anonymity is
-  auditable at a glance. `request.user` is `null` there; the handler still
-  runs owner-backed (workspace `query()` works).
+  auditable at a glance. `request.user` is `null` for a visitor who isn't
+  signed in (a signed-in visitor's request from the app's own pages keeps
+  their identity, so one public route can serve both); the handler still
+  runs owner-backed (workspace `query()` works). A route outside
+  `server/public/` answers a signed-out visitor `401` before the handler.
 - Assets are all-or-nothing: `public: true` exposes the whole compiled
   bundle. Protect DATA in your routes, not by hiding JS.
 - Anonymous visitors can never reach `access.apis` platform APIs (401).
 - Webhooks (`webhooks/`, token-gated) remain the machine-to-machine surface;
   public routes are the human surface.
+- A **`POST` under `server/public/` with `config.crossSite: true`** takes a
+  form another site posts (an LTI launch, a payment provider's return), always
+  signed out whatever cookie rides; every other cross-site post is refused.
+  See `app-standards.md`.
 
 Being a real origin, a public app can also ship a web-app manifest, a
 service worker (offline), notifications, Web Share, localStorage — the
@@ -150,4 +161,11 @@ refuses edits on `informer`-issuer rows — manage those under Sharing.
 - `/_auth` and public serving are origin-mode only.
 - POSTs to `/_auth/*` are CSRF-gated by the Origin header — same-origin
   `fetch` from your own pages passes automatically; naked server-to-server
-  calls are rejected by design (use webhooks for machines).
+  calls are rejected by design (use webhooks for machines). The same
+  `Origin` gate covers the app's API routes, with one opening: a
+  `config.crossSite` route under `server/public/` (`app-standards.md`).
+- An outside sign-in (an LTI launch, an OAuth-style redirect to another site)
+  keeps its `state` and `nonce` with `accounts.beginSignIn` /
+  `accounts.finishSignIn`, bound to the browser — the handler-bag `accounts`
+  object, not the `accounts:` manifest block. It signs nobody in: the person
+  still comes through one of the doors above. See `app-standards.md`.

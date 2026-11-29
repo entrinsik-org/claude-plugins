@@ -1,10 +1,10 @@
 # `informer.yaml` Deep Reference
 
-> **Load this reference when:** writing or modernizing `informer.yaml` — declaring `dependencies:` slot fields (`target`, `runAs`, `options`, `defaultBinding`), wiring row-level security via `$user.*` variables, migrating a legacy `access:` block to typed slots, deciding when `access.apis:` / `access.libraries:` still apply, or binding SQL parameters in a datasource slot's `query()` (`$name`, `params`, `inputs`, `language`, never interpolating request input).
+> **Load this reference when:** writing or modernizing `informer.yaml` — declaring `dependencies:` slot fields (`target`, `runAs`, `options`, `defaultBinding`), wiring row-level security via `$user.*` variables, migrating a legacy `access:` block to typed slots, deciding when `access.apis:` / `access.libraries:` still apply, or binding SQL parameters in a datasource slot's `query()` (`$name`, `params`, `inputs`, `language`, never interpolating request input); declaring `keys:` or `embedding:`; an App-owned Integration with `authType: clientCredentials`, `clientAssertion` or `$env.KEY` addresses; who may set `env:` values (`app:manage`).
 >
-> **Not in this file:** how handler code calls the other slots (`context.<slot>.method()`) — see SKILL.md "Accessing Your Dependencies". Widget declarations (`widgets:` block) — see `widgets.md`. Agent declarations (`agents:` / `events:` blocks) — see `agents.md`. Custom role definitions (`roles:` block) — see SKILL.md "App Roles". The `channels:` relay block's shape is below; its runtime semantics (`broadcast()`, `channels/` handlers, the page API) — see `channels.md`. The `notifications:` opt-in declaration's shape is below; `notify()` and the page API — see `server-routes.md`.
+> **Not in this file:** how handler code calls the other slots (`context.<slot>.method()`) — see SKILL.md "Accessing Your Dependencies". Widget declarations (`widgets:` block) — see `widgets.md`. Agent declarations (`agents:` / `events:` blocks) — see `agents.md`. Custom role definitions (`roles:` block) — see SKILL.md "App Roles". The `channels:` relay block's shape is below; its runtime semantics (`broadcast()`, `channels/` handlers, the page API) — see `channels.md`. The `notifications:` opt-in declaration's shape is below; `notify()` and the page API — see `server-routes.md`. `target: interface`, `implements:`, public events and `automations:` started by `on` have their shapes below; the model and every rule — see `app-interfaces.md`. `keys:` and `embedding:` have their shapes below; `jwt`, the published key set, allowed sites, outside sign-ins and `config.crossSite` — see `app-standards.md`.
 >
-> **Availability:** `informer.yaml` ships in every App release (2026.1.0+), so there is nothing to detect for the file itself. Later additions carry their floor in their own section: `altBaseUris` on the Integration record **2026.1.1+**, SQL parameter binding **2026.1.3+** (`inputs`) and **2026.1.4+** (`params` alone), `requires:` and `channels:` **2026.1.4+**, the dataset row-filter rules (any-of matching, Default Value, fail-closed) **2026.1.5+**, and `notifications:`, `share:` and row filters on every search path **2026.2.0+**. Below a floor, follow that section's fallback.
+> **Availability:** `informer.yaml` ships in every App release (2026.1.0+), so there is nothing to detect for the file itself. Later additions carry their floor in their own section: `altBaseUris` on the Integration record **2026.1.1+**, SQL parameter binding **2026.1.3+** (`inputs`) and **2026.1.4+** (`params` alone), `requires:` and `channels:` **2026.1.4+**, the dataset row-filter rules (any-of matching, Default Value, fail-closed) **2026.1.5+**, and `notifications:`, `share:`, row filters on every search path, `target: interface`, `implements:` and public events, `keys:`, `embedding:`, `clientCredentials` / `clientAssertion` / `$env` Integration addresses, and `env:` values needing `app:manage` **2026.2.0+**. Below a floor, follow that section's fallback.
 
 Apps are configured with an `informer.yaml` file in the project root. This single file declares the app's **data dependencies** (typed slots that get bound at install time), any **raw API allowlist** the app needs, **widgets**, **agents**, **live channel relays** (`channels:`), the **push notification opt-in** (`notifications:`), and **custom roles**. It's uploaded automatically on deploy.
 
@@ -62,7 +62,9 @@ The legacy `access:` block for typed resources still works at runtime, but:
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `target` | yes | `dataset`, `query`, `datasource`, `integration`, or `app` |
+| `target` | yes | `dataset`, `query`, `datasource`, `integration`, `app`, `pack`, or (**2026.2.0+**) `interface` |
+| `interface` | `target: interface` only | **2026.2.0+** The interface majors the slot speaks, most preferred first, all of one interface: `tickets@1` or `[tickets@2, tickets@1]`. Author-owned, refreshed every deploy. See `app-interfaces.md` |
+| `all` | no | **2026.2.0+** `target: interface` only. `true` reaches every App implementing the interface (`list()` / `get(id)`) instead of the tenant's default. See `app-interfaces.md` |
 | `description` | no | Author-facing copy shown in the install/rebind UI |
 | `runAs` | no | `user` (default) or `owner`. `owner` bypasses the viewing user's permissions — use sparingly |
 | `options` | no | Per-target options (e.g. dataset filters), validated against the driver's schema |
@@ -81,6 +83,39 @@ App slots bind like every other target — read access to the target App is the 
 Before writing calls against the slot, fetch the target's contract (`GET /api/apps/{owner}:{name}/openapi.json`) and set up typed dev bindings — see `references/app-api.md`. A marketplace-destined consumer should declare `target: pack` (pin by marketplace slug + semver range) instead of `target: app`; the pack form is covered in the **marketplace-publishing** skill.
 
 **To run SQL over another App's data, don't use `target: app`.** Bind that App's **workspace datasource** through a `target: datasource` slot instead: every App has a first-class workspace Datasource, and binding it gives you the standard `query({ language, payload, params })` surface (see "Datasource slot queries") with the datasource's own ownership and access rules.
+
+## `target: interface`, `implements:` and public events (Informer 2026.2.0+)
+
+Shapes only; the model, the runtime surface, handoffs and every rule are in `app-interfaces.md`.
+
+```yaml
+dependencies:
+  tickets:
+    target: interface              # whichever App the tenant made its default for tickets
+    interface: [tickets@2, tickets@1]
+  courses:
+    target: interface
+    interface: course@1
+    all: true                      # every App implementing course@1
+
+implements:                        # the interfaces this App provides
+  tickets@1:
+    links: { create: /tickets/new, view: /tickets/:key }
+    events: { created: ticket_created }
+
+events:
+  ticket_created:
+    public: true                   # delivered to Apps whose slot reaches this one, as <slot>.ticket_created
+
+automations:
+  ticket-filed:
+    on: tickets.created            # an event starts the route (beside or instead of interval)
+    route: /_server/tickets/heard
+```
+
+- A `target: interface` slot stores no binding: `defaultBinding` is rejected, and it reaches nothing until a superuser picks the tenant's default in Settings > Default apps, even with one implementer installed.
+- A public event's name has no dot and is at most 64 characters. One bad declaration in `events:` (a dotted public name, a `public` that isn't a boolean, shorthand such as `status_changed: public`) voids the whole block, webhooks included. Below 2026.2.0 `public:` is stored and ignored: the event stays inside its App.
+- Below 2026.2.0, `target: interface` fails the deploy, `implements:` is ignored, and an `automations:` entry with `on` and no `interval` is skipped.
 
 ## Migrating an old `access:` app to `dependencies:`
 
@@ -211,6 +246,17 @@ absent, so `env.STRIPE_KEY` is `undefined` until the installer fills it.
 Values are **encrypted at rest** and **never returned** by any API; the
 Environment tab shows masked previews only.
 
+**Who sets a value — `app:manage`** (**2026.2.0+**). A value can decide where
+the app's credentials or signed assertions go, or what its code trusts (an
+LMS's key set, issuer, client id), so setting or deleting one
+(`PUT` / `DELETE /api/apps/{id}/environment/{key}`) takes `app:manage`: on an
+App, an Admin of the owning team with Apps: create; on a Magic Report, its
+Designer. A Member+ gets `403` through the API, the CLI or MCP, and Setup lists
+the keys to them without an editor; reading the list still takes `app:bind`.
+Write the app's setup instructions (`docs.html`, its own setup screen) for
+those managers, not for every member. On 2026.1.x setting a value takes
+`app:bind` (Member+).
+
 **Cross-tenant bundles:** when an app is exported and imported into another
 tenant, keys + descriptions travel but **values do not** — the receiving
 installer fills them per-tenant. (Encryption is tenant-scoped, so values
@@ -339,6 +385,39 @@ share:
 A malformed entry fails the deploy. Below 2026.2.0 nothing in it is
 enforced.
 
+## `keys:` and `embedding:` (Informer 2026.2.0+)
+
+Shapes and deploy rules only; `jwt`, the published key set, allowed sites and
+the worked LTI example are in `app-standards.md`.
+
+```yaml
+keys:                          # signing keys the app signs with but never sees
+  lti:
+    description: Signs what the App sends to a learning platform
+    algorithm: RS256           # or ES256 (P-256); RS256 (2048-bit RSA) when omitted
+
+embedding:                     # other sites the installer names may show the app in a frame
+  description: Your learning platform's address, such as https://moodle.school.edu
+```
+
+- **`keys:`** — deploy makes a key pair per name; the private half is stored
+  encrypted and never enters a handler (`jwt.sign(name, claims)` signs with
+  it), and the public halves are published at `/.well-known/jwks.json` on
+  the App's own origin. A name is a lowercase letter, then lowercase letters,
+  digits, `-` or `_`, at most 64 characters; a malformed block fails the deploy
+  naming the key. Dropping a key stops publishing and using it, and declaring
+  the name again brings the same key back, so **rotate by renaming**
+  (`lti` → `lti-2026`) and keep both declared while verifiers pick up the new
+  key. A draft's deploy can add a key but retires none, and refuses a changed
+  `algorithm` with a `400`. Magic Reports may declare keys.
+- **`embedding:`** — `true` asks with no hint, `false` or no key asks nothing,
+  any other shape fails the deploy; `description` is at most 500 characters.
+  The App names no sites: the installer does, under Manage › Allowed sites,
+  and those sites join `frame-ancestors` on everything the App's own origin
+  answers. Removing the key stops every saved site at the next deploy and
+  keeps the list. A Magic Report declaring it fails to deploy. Detect with
+  `platform?.capabilities?.embedding`.
+
 ## `integrations:` (app-sourced integrations)
 
 A `dependencies:` slot with `target: integration` **binds to** an Integration
@@ -384,16 +463,17 @@ integration first" and "it just works on deploy."
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `apiBaseUri` | yes | Base URL requests resolve against. `http`/`https` only — or, for `oauth2`, a `$connection.<field>` reference (see OAuth below). |
-| `altBaseUris` | no | Extra base URLs absolute request URLs may target, for multi-host APIs (see [Multi-host APIs](#multi-host-apis-altbaseuris)). Server 2026.1.1+ honors values on the Integration record; manifest declaration and `*.` host wildcards require the I5-12803 build. |
+| `apiBaseUri` | yes | Base URL requests resolve against. `http`/`https` only — or, for `oauth2`, a `$connection.<field>` reference (see OAuth below). **2026.2.0+**: for any other auth type, a `$env.KEY` reference (see [Addresses only the installer knows](#addresses-only-the-installer-knows-env-addresses)). |
+| `altBaseUris` | no | Up to 8 extra base URLs absolute request URLs may target, for multi-host APIs (see [Multi-host APIs](#multi-host-apis-altbaseuris)). Server 2026.1.1+ honors values on the Integration record; manifest declaration and `*.` host wildcards require the I5-12803 build. **2026.2.0+**: an entry may be a `$env.KEY` reference. |
 | `name` | no | Display name (default: the entry key). Also drives the auto-matched service icon. |
 | `description` | no | Author-facing copy for the install panel. |
-| `authType` | no | `none` (default), `apiKey`, `basic`, `bearer`, or `oauth2`. |
+| `authType` | no | `none` (default), `apiKey`, `basic`, `bearer`, `oauth2`, or (**2026.2.0+**) `clientCredentials` (see [Client credentials](#client-credentials-and-signing-in-with-an-app-key-clientassertion)). |
 | `apiKey` | `apiKey`/`bearer` | `$env.KEY` reference to the key. |
 | `apiKeyName` / `apiKeyLocation` | no | Key header/param name; `header` (default) or `query`. |
 | `clientId` | `basic`/`oauth2` | Client id. May itself be a `$env.KEY` reference. |
-| `clientSecret` | `basic` (opt. `oauth2`) | `$env.KEY` reference to the secret. |
-| `authUri` / `tokenUri` / `scope` / `revocationUri` / `basicTokenAuth` | `oauth2` | Provider endpoints and scopes. |
+| `clientSecret` | `basic` (opt. `oauth2`) | `$env.KEY` reference to the secret. A `clientCredentials` client declares exactly one of this and `clientAssertion`. |
+| `clientAssertion` | no | **2026.2.0+**, `clientCredentials` only, in place of `clientSecret`: the name of one of the App's [`keys:`](#keys-and-embedding-informer-202620), or `{ key, audience }`, that signs each token request. |
+| `authUri` / `tokenUri` / `scope` / `revocationUri` / `basicTokenAuth` | `oauth2` | Provider endpoints and scopes. `clientCredentials` requires `tokenUri` (**2026.2.0+**, may be a `$env.KEY` reference) and accepts `scope` and `basicTokenAuth`, not `authUri` or `revocationUri`. |
 | `mode` | no | `per-user` (default) or `shared`. `oauth2` only. |
 | `icon` | no | Absolute path/URL → used as-is; a library path (e.g. `icons/wake.svg`) → the file is copied onto the Integration; omitted → auto-matched to a well-known service by `name`. |
 | `optional` | no | `true` if the app runs without it. Keeps the slot out of the install panel's "needs binding" count; runtime still throws the typed errors so you can feature-flag. |
@@ -525,6 +605,100 @@ Matching rules (each entry is a full base, not just a host):
   Declaring it in the manifest on an older server fails deploy with an
   unknown-key error — comment it out until the server is upgraded.
 
+### Client credentials and signing in with an App key (`clientAssertion`)
+
+**2026.2.0+.** `authType: clientCredentials` is for machine-to-machine APIs:
+no one signs in, and the app trades its client for an access token at
+`tokenUri`. The connection is the tenant's (always `shared`). Informer
+requests a token when the first call needs one and keeps it until a minute
+before it expires; a `401` from the API gets a new token and one retry.
+
+Some token endpoints take a signed assertion instead of a secret (LTI grade
+and roster services, Microsoft Entra certificate credentials, Okta
+`private_key_jwt`). Declare `clientAssertion` with one of the App's
+[`keys:`](#keys-and-embedding-informer-202620) and no secret is ever shared:
+
+```yaml
+keys:
+  lti: {}
+
+env:
+  CANVAS_CLIENT_ID:
+    description: The developer key's client id
+
+integrations:
+  canvas:
+    authType: clientCredentials
+    apiBaseUri: https://school.instructure.com
+    tokenUri: https://sso.canvaslms.com/login/oauth2/token
+    clientId: $env.CANVAS_CLIENT_ID
+    clientAssertion: lti                 # or clientSecret: $env.KEY, exactly one of the two
+    scope: https://purl.imsglobal.org/spec/lti-ags/scope/score
+```
+
+- Each token request sends `client_id`, `client_assertion_type`
+  (`urn:ietf:params:oauth:client-assertion-type:jwt-bearer`) and a fresh
+  RFC 7523 `client_assertion`: a JWT the App signs, `iss` and `sub` the client
+  id, `aud` the token URI, a new `jti`, five minutes to live. Register the
+  App's `/.well-known/jwks.json` with the provider.
+- A provider that wants another `aud`: `clientAssertion: { key: lti, audience: https://api.brightspace.com/auth/token }`
+  (`audience` may be a `$env.KEY` reference).
+- **Deploy checks it**: the key must be declared under `keys:`, the auth type
+  must be `clientCredentials`, exactly one of `clientSecret` and
+  `clientAssertion`, and no `basicTokenAuth` (the assertion travels in the
+  form body).
+- **Only the App's deploy owns it.** The Integration's addresses and
+  `clientAssertion` change through the manifest and a deploy (or the App's
+  Secrets, for a `$env` address); a hand edit of either is a `400`, so the
+  App's key never signs for an address someone else chose.
+
+| Failure | Answer |
+|---|---|
+| The token endpoint refuses the client | `422`, `errorCode: 'integration_token_refused'`, message carries the provider's reason |
+| The token endpoint is unreachable, fails, or asks to retry later | `502`, `errorCode: 'integration_token_unavailable'` |
+| The App can't sign (its `keys:` lacks the key, or the owning App is gone) | `422`, `errorCode: 'integration_assertion_unavailable'`; no token request sent |
+| The server can't read the key right now | `503`, `errorCode: 'jwt_key_unreadable'` — retry |
+| `tokenUri` isn't an `http`/`https` address (often a `$env` value without its scheme) | `422`, `errorCode: 'integration_token_uri_invalid'`; no token request sent |
+
+In a handler, `context.<slot>.request(...)` throws with that status
+(`err.output.statusCode`). Below 2026.2.0 neither `clientCredentials` nor
+`clientAssertion` exists.
+
+### Addresses only the installer knows (`$env` addresses)
+
+**2026.2.0+.** When every customer's server is somewhere else (a school's own
+LMS, a self-hosted system), an App-owned Integration takes its addresses from
+the App's Secrets: `apiBaseUri`, `altBaseUris` entries, a `clientCredentials`
+`tokenUri` and `clientAssertion.audience` each accept a `$env.KEY` reference,
+with the key declared under [`env:`](#env-environment-variables).
+
+```yaml
+keys:
+  lti: {}
+
+env:
+  LMS_API_URL:
+    description: Your learning platform's address, such as https://moodle.school.edu
+  LMS_TOKEN_URL:
+    description: Its token endpoint
+  LMS_CLIENT_ID:
+    description: The client id your platform gave this App
+
+integrations:
+  lms:
+    authType: clientCredentials
+    apiBaseUri: $env.LMS_API_URL
+    tokenUri: $env.LMS_TOKEN_URL
+    clientId: $env.LMS_CLIENT_ID
+    clientAssertion: lti
+```
+
+Requests go only to the addresses the installer set. Until a key has a value,
+a call answers `422`, `errorCode: 'integration_env_unset'`, naming the key.
+`authType: oauth2` takes no `$env` address (its consent flow reads its
+addresses as written; deploy refuses it) — use `$connection.<field>` there.
+Setting these values takes `app:manage` (see [`env:`](#env-environment-variables)).
+
 ### When to use which
 
 - **`integrations:`** — the app owns the connection. Default for anything the
@@ -632,7 +806,7 @@ Any other `$tenant.*` / `$app.*` path, or a `$user.<name>` that is neither built
 
 ## Resource Types
 
-The five typed-slot targets and what API surface each one's bound resource exposes:
+The typed-slot targets and what API surface each one's bound resource exposes (`target: pack` has `target: app`'s surface — see the **marketplace-publishing** skill):
 
 | `target` | API surface | Slot methods |
 |----------|-------------|--------------|
@@ -641,6 +815,7 @@ The five typed-slot targets and what API surface each one's bound resource expos
 | `datasource` | `_query` | `context.<slot>.query({ language, payload, params?, inputs?, limit? })` — see "Datasource slot queries" below |
 | `integration` | `request` | `context.<slot>.request({ method, url, params, data })` (axios-shaped: `url` not `path`, `data` is the body) |
 | `app` | `request` (the target's `server/` routes) | `context.<slot>.request({ method, url, params, data })` (request-only — no SQL surface; see "`target: app` (app-to-app dependencies)" above) |
+| `interface` | **2026.2.0+** the tenant's default App for the interface: its operations and `api: 'public'` routes only | `context.<slot>.<operation>(args)`, `.request(opts)` (public routes only, else `403 interface_route_not_public`), `.url(path)`, `.major()`; with `all: true`, `.list()` / `.get(id)` — see `app-interfaces.md` |
 
 > **`libraries` is not a typed slot.** Library access lives only in the legacy `access.libraries:` whitelist block (`contents/*`) — there is no `target: library` slot model. Use `access.libraries:` if your app needs to read files from another library; everything else goes under `dependencies:`.
 
