@@ -614,8 +614,9 @@ requests a token when the first call needs one and keeps it until a minute
 before it expires; a `401` from the API gets a new token and one retry.
 
 Some token endpoints take a signed assertion instead of a secret (LTI grade
-and roster services, Microsoft Entra certificate credentials, Okta
-`private_key_jwt`). Declare `clientAssertion` with one of the App's
+and roster services, Okta `private_key_jwt`: providers that read a JWKS
+address and the header's `kid`; not Microsoft Entra certificate credentials,
+which need a certificate thumbprint in the header). Declare `clientAssertion` with one of the App's
 [`keys:`](#keys-and-embedding-informer-202620) and no secret is ever shared:
 
 ```yaml

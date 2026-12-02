@@ -138,7 +138,7 @@ Refusals are `403` with `message: 'Cross-origin request rejected'` and `data: { 
 
 ## Integrations signed with an App key, at addresses from Secrets
 
-An App-owned `clientCredentials` Integration can sign each token request with one of the App's keys instead of sharing a secret (LTI grade and roster services, Microsoft Entra certificate credentials, Okta `private_key_jwt`), and take its addresses from the App's Secrets when every customer's server is somewhere else:
+An App-owned `clientCredentials` Integration can sign each token request with one of the App's keys instead of sharing a secret (LTI grade and roster services, Okta `private_key_jwt`: any provider that reads a JWKS address and the header's `kid`), and take its addresses from the App's Secrets when every customer's server is somewhere else:
 
 ```yaml
 keys:
@@ -158,7 +158,7 @@ integrations:
     clientAssertion: lti          # or { key: lti, audience: <aud other than the token URL, or $env.KEY> }
 ```
 
-Each token request sends `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and a fresh RFC 7523 assertion (`iss` and `sub` the client id, `aud` the token URI, a new `jti`, five minutes to live). Register the App's `/.well-known/jwks.json` with the provider. Only the App's deploy (or its Secrets, for a `$env` address) changes the Integration's addresses or `clientAssertion`; a hand edit is a `400`, so the App's key never signs for an address someone else chose. Field rules and every error code (`integration_assertion_unavailable`, `integration_env_unset`, `integration_token_uri_invalid`, `jwt_key_unreadable`): `informer-yaml.md` → "Client credentials and signing in with an App key (`clientAssertion`)" and "Addresses only the installer knows".
+Each token request sends `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and a fresh RFC 7523 assertion (`iss` and `sub` the client id, `aud` the token URI, a new `jti`, five minutes to live). Register the App's `/.well-known/jwks.json` with the provider. **Not Microsoft Entra certificate credentials:** Entra registers an uploaded certificate, not a key set, and wants its thumbprint (`x5t#S256`) in the assertion header, which an App key's header (`alg`, `typ`, `kid`) can't carry, so Entra answers `AADSTS700027`. Only the App's deploy (or its Secrets, for a `$env` address) changes the Integration's addresses or `clientAssertion`; a hand edit is a `400`, so the App's key never signs for an address someone else chose. Field rules and every error code (`integration_assertion_unavailable`, `integration_env_unset`, `integration_token_uri_invalid`, `jwt_key_unreadable`): `informer-yaml.md` → "Client credentials and signing in with an App key (`clientAssertion`)" and "Addresses only the installer knows".
 
 ## Who sets Secrets and Allowed sites — `app:manage`
 
