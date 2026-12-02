@@ -65,7 +65,8 @@ The roles are the App's own (`roles:` in `informer.yaml`). A share gives a perso
 
 Deploy reads every skill. These **fail** the deploy, naming the skill (`Deploy failed: mcp/skills/month-end is not a valid skill: frontmatter name "month-end-close" must match the last path segment "month-end". Fix it and redeploy.`):
 
-- frontmatter missing or malformed, `name` not equal to the folder, `description` empty or over 1024 characters, a `metadata` value that is not a string;
+- frontmatter missing or malformed, `name` not equal to the folder, `description` empty or over 1024 characters, a `compatibility` that is not a string of 1-500 characters, a `metadata` value that is not a string;
+- a `SKILL.md` that is not UTF-8, or a file deploy stored no content for;
 - `metadata.roles` present but naming no role (`""`, `","`): the author meant to limit the skill, so deploy refuses rather than show it to everyone;
 - more than 512 files or 16 MiB in one skill, or more than 64 skills or 64 MiB of skill files in one App (`Deploy failed: mcp/skills has 65 skills, more than the 64 an app may have. Remove some and redeploy.`);
 - frontmatter holding a NUL character or an unpaired surrogate in any key or value, which can't be stored.
@@ -75,7 +76,7 @@ These **warn** (in `partialFailures` under the `scanSkills` phase; the response'
 - a file directly under `mcp/skills/`, or a folder without a `SKILL.md`: adds no skill;
 - a `.js` handler under `mcp/skills/` but outside every skill: it deploys as a tool. Move it out of `mcp/skills/` if it is one, into the skill's folder if it is a script;
 - `metadata.roles` naming a role `informer.yaml` does not define. When it names **no** defined role, nobody sees the skill;
-- a text file (`.md`, `.json`, …) that is not UTF-8: an assistant gets its bytes, not its text.
+- a text file (`.md`, `.json`, …) other than `SKILL.md` that is not UTF-8: chat and agents get a one-line note naming its type and size instead of its text.
 
 Deploy copies each skill's files aside with their digests, and every surface reads that copy. **Editing a file without redeploying changes nothing an assistant sees**; deleting a skill's folder and redeploying removes it. Skills travel with the App in a bundle export and import.
 
@@ -86,7 +87,7 @@ One set of skills, three surfaces, each loading them the way it loads instructio
 | Surface | How a skill arrives |
 |---|---|
 | **MCP clients** | The App's endpoint declares the `io.modelcontextprotocol/skills` extension and answers `skills/list` (each skill as `skill://<name>/SKILL.md`, every file with its `digest` and `size`), `skills/get`, and `resources/read` of `skill://<name>/<path>`. Both protocol revisions get them. An App with skills and no `mcp/` tools still has an MCP endpoint, serving only the skills. See `mcp.md` for testing it. |
-| **Informer's chat** | When the App is attached (GO's chat, or `appIds` on a copilot's `_chat`), each skill joins the chat's topics as `<ownerId:slug>/<skill>` (`jsmith:order-desk/refunds`). The model loads it, then any file it lists, with `getInstructions`. The tools and the skills arrive together. A chat an App's page or server code starts sees the roles of whoever reached that App (a share link's, an App API key's, or the signed-in person's own); another App it attaches through `appIds` gets no roles there, so only that App's ungated skills come along. |
+| **Informer's chat** | When the App is attached (GO's chat, or `appIds` on a copilot's `_chat`), each skill joins the chat's topics as `<ownerId:slug>/<skill>` (`jsmith:order-desk/refunds`). The model loads it, then any file it lists, with `getInstructions`. The tools and the skills arrive together. A chat an App's page or server code starts sees the roles of whoever reached that App (a share link's, an App API key's, or the signed-in person's own). In another App it attaches through `appIds`, a person signed in as themselves (or the owner a `runAs: owner` call acts as) keeps the roles they hold there, so that App's skills gated on those roles come along; a share link, App API key, grant or app account holds none there, so only its ungated skills do. |
 | **The App's agents** | Every agent gets a `loadSkill` tool and a table of the App's skills in its instructions: `loadSkill({ skill })` for `SKILL.md`, `loadSkill({ skill, file })` for a file it lists. It sees the skills the user it acts as may see. See `agents.md`. |
 
 The App's **About** page lists, on its MCP tab, the skills the reader may load. Manage's **MCP** section lists and counts tools only; an App with skills and no tools still shows it as in use, with the endpoint address to connect (`counts.skills` in the stats API).

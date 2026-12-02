@@ -661,7 +661,10 @@ integrations:
 | `tokenUri` isn't an `http`/`https` address (often a `$env` value without its scheme) | `422`, `errorCode: 'integration_token_uri_invalid'`; no token request sent |
 
 In a handler, `context.<slot>.request(...)` throws with that status
-(`err.output.statusCode`). Below 2026.2.0 neither `clientCredentials` nor
+(`err.output.statusCode`) and the message, but **not** the `errorCode`: a
+call through the slot rebuilds the error from an allowlist that leaves it out,
+so a third party can't spoof one. Three of these share `422`, so branch on
+the status and show the message. Below 2026.2.0 neither `clientCredentials` nor
 `clientAssertion` exists.
 
 ### Addresses only the installer knows (`$env` addresses)

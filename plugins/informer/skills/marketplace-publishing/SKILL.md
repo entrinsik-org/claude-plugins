@@ -413,7 +413,8 @@ depend on with `target: interface`. Authoring both sides lives in the **magic-ap
   of their own.
 - **Implementing is not being chosen.** An installed pack answers other Apps' interface slots
   only once a superuser makes it the tenant's default (the install dialog offers it). Say so in
-  the listing.
+  the listing. Two exceptions need no default: an `all: true` slot reaches every implementer
+  its identity can read, and an interface with `defaultApp: false` takes no default at all.
 
 **Publishing an interface of your own.** A publisher's account owns the interfaces under its
 handle (`<handle>/<name>`), created, versioned and published from its console (Studio) through

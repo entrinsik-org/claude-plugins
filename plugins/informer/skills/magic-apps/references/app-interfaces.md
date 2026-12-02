@@ -200,12 +200,12 @@ agents:
 The listener names its **own slot**, never the publisher, so it keeps working when the slot reaches a different App. Any listener works: an agent's `on`, an [automation's `on`](#automations-that-events-start), an embedding's `on`, or a `channels:` relay.
 
 - **Who receives it:** each App in the tenant that has a `target: app`, `target: pack` or `target: interface` slot reaching the publisher (for a pack or interface slot, the App a call through it would reach), a listener for `<slot>.<event>`, and an owner who can read the publisher. Two slots reaching the publisher get one copy each, under each slot name listened for. Drafts receive none.
-- **Through an interface slot:** only the interface's events, by the interface's names (`tickets.created`), even when the implementer emits one under its own name. Through an `all: true` slot: every App it reaches that the listener's owner can read, all under one `<slot>.<event>` name; the delivered event's `sourceAppId` says which App sent it.
-- **Names:** letters, digits, `_` and `-`, no dot, at most 64 characters. Slot names can contain dots, so the last dot separates slot from event. A channel or embedding listener's full `<slot>.<event>` must also fit in 64.
+- **Through an interface slot:** only the interface's events, by the interface's names (`tickets.created`), even when the implementer emits one under its own name. That filter needs the catalog's definition of the agreed major: until the server has one, every public event the implementer emits is delivered under its own name. Through an `all: true` slot: every App it reaches that the listener's owner can read, all under one `<slot>.<event>` name; the delivered event's `sourceAppId` says which App sent it.
+- **Names:** letters, digits, `_` and `-`, no dot, at most 64 characters. Slot names can contain dots, so the last dot separates slot from event. An automation, channel or embedding listener's full `<slot>.<event>` must also fit in 64, and an automation's or channel's that doesn't fails the deploy; an agent's `on` isn't checked.
 - **One bad declaration voids the block.** A public name that breaks the rule, a `public` that isn't `true`/`false`, or shorthand such as `status_changed: public` fails the whole `events:` block: the App deploys with a warning, and **none** of its events is public, or subscribable as an outbound webhook, until it is fixed. Read the deploy's warnings after touching `events:`.
 - **Payloads arrive exactly as emitted.** Emit identifiers, not content (`{ key, status }`), and let the listener read the details through its slot, which applies the usual access rules.
 - **Order:** delivered to dependents after the publisher's own automations, agents and webhooks have handled it (an event held by a credit limit is delivered at once, before its own handling).
-- **At least once:** a failed dispatch is retried, so a listener can see the same event twice. Make it idempotent. A failed delivery to dependents retries on its own and never reruns the publisher's handling.
+- **At least once:** a failed dispatch is retried, up to 5 attempts, so a listener can see the same event twice. Make it idempotent. A failed delivery to dependents retries on its own for up to a day, then is given up, and never reruns the publisher's handling.
 - **Chains stop at 3.** Each App a public event reaches is one step. Everything a delivery causes keeps counting (the listener's own emits, an agent's `onFailure` event, routes it reaches through a slot, `fetch()` or `schedule()`, `load()` runs and their hooks, embedding use cases), so writing back to the publisher can't loop. Apps 3 steps out still receive the event; a public event emitted there goes no further. An event from a person's request, an inbound webhook, a schedule or a channel handler starts a new chain.
 - Removing an event (or the block) takes effect on the next deploy.
 
@@ -229,7 +229,7 @@ The route is called as the automation's owner, through the App's own API like a 
 - **`sourceAppId`** tells implementers apart behind an `all: true` slot, and is the id its `get()` takes: `await context.courses.get(request.body.sourceAppId)`.
 - **Method:** `POST` (default), `PUT` or `PATCH`. Deploy refuses `on` with a method that takes no body, and an `on` naming something no event can be called. A `route` that matches no `server/` route deploys with a warning.
 - **Treat the body as a hint.** Anyone who can call the route can post an event-shaped body; read the facts through the slot.
-- **Failures:** routes are called before agents listening for the same event, and a failing route doesn't hold the agents up. A 4xx other than 402, 408 or 429 is permanent (logged, not retried). One of those three, a 5xx or an unreachable route retries the event for that route alone, up to 5 attempts; a route that answered isn't called again. Its answer can still be lost on the way back, so make it safe to repeat.
+- **Failures:** routes are called before agents listening for the same event, and a failing route doesn't hold the agents up. A 4xx other than 402, 408 or 429 is permanent (logged, not retried). One of those three, a 5xx or a call that gets no answer retries the event for that route alone, up to 5 attempts; a route that answered isn't called again. A `route` no `server/` route serves answers `404`, so each event for it is dropped after one attempt: fix the deploy warning rather than waiting for it to heal. Its answer can still be lost on the way back, so make it safe to repeat.
 - **Credit limits:** while the App's compute budget or the credit pool is spent, the routes wait with the event (35 days at most, then it is given up and logged).
 - An automation only events start has no `interval` and no `nextRunAt`, and never reads as `stopped` for want of one. A `stopped` automation isn't called for events either. Its row in the automations API carries the events as `triggers.on`.
 - What the route emits counts toward the same 3-step chain.
@@ -251,7 +251,7 @@ implements:
       created: ticket_created
 ```
 
-Each entry is `name@major`, one per major you implement. Entrinsik's interfaces have bare names (`tickets`, `chat`); a partner's carries their publisher handle (`acme/expense@1`). A name is lowercase letters, digits and dashes, at most one slash, no dots. A malformed entry (`tickets` with no major) **fails** the deploy; everything else **warns** and deploys:
+Each entry is `name@major`, one per major you implement. Entrinsik's interfaces have bare names (`tickets`, `chat`); a partner's carries their publisher handle (`acme/expense@1`). A name is lowercase letters, digits and dashes, each segment starting with a letter, at most one slash, no dots; the major is a number with no leading zero. The whole block is checked for shape, and a bad shape **fails** the deploy (`400`): an entry with no major (`tickets`), a bare string (`implements: tickets@1`, not a list or map), a repeated entry, or a mapped page that doesn't start with `/` or contains `#` (a hash-router page such as `/#/tickets/:key` can't be mapped). Everything else **warns** and deploys:
 
 - an interface the catalog doesn't publish;
 - an interface event that isn't one of your public events;
@@ -259,9 +259,9 @@ Each entry is `name@major`, one per major you implement. Entrinsik's interfaces 
 - a mapped link the interface doesn't define, or a `:name` that isn't one of the link's required parameters;
 - no catalog copy yet (one warning, nothing checked).
 
-The deploy response lists what the App implements. Deploy warnings land in its `partialFailures`.
+The deploy response lists what the App implements. These warnings land in its `partialFailures`.
 
-**Being an implementer is not being the default.** Other Apps' `target: interface` slots reach yours only once a superuser makes it the tenant's default (Settings > Default apps, or the offer Informer GO shows after a Marketplace install). An `all: true` slot reaches yours whenever its identity can read your App.
+**Being an implementer is not being the default.** Other Apps' `target: interface` slots reach yours only once a superuser makes it the tenant's default (Settings > Default apps, or the offer Informer GO shows after a Marketplace install). The exceptions: an `all: true` slot reaches yours whenever its identity can read your App, and an interface with `defaultApp: false` takes no default at all, so only `all: true` slots reach it.
 
 ### Implementing operations
 
@@ -272,7 +272,7 @@ Mark the route that implements each operation in its `config` (the three Help De
 - **Exactly one route per operation**, with the interface's **method** and exactly its **path parameters** (`[key]` in the file name for `params.key`).
 - **Types are checked where you declare `schema`.** The route must take every field the operation sends, at least as widely typed, and require nothing the interface leaves optional; it must answer every field the interface requires, typed no more widely (extra fields are fine). An undeclared part isn't checked, so declare `schema.response` to have your answers checked.
 - A marker that isn't `name.operation` / `name@major.operation`, names an interface you don't implement, or an operation it doesn't define, warns.
-- Each problem warns and leaves that route out of the map; callers then get `interface_operation_unsupported` for it.
+- A wrong method, wrong path parameters, or two routes marking one operation warns and leaves the operation out of the map; callers then get `interface_operation_unsupported` for it. A **type gap only warns**: the route is still mapped and public, and callers reach it as it is, so fix the warning rather than assuming the operation is off.
 
 A route meant only for other Apps checks **`request.callerApp`**: `{ id, name }` of the App whose dependency slot made the call (any `target: app`, `pack` or `interface` slot), else `null`. The server sets it; no header or parameter can. `request.user` is the identity the calling slot acts as.
 
@@ -288,11 +288,11 @@ export async function GET({ request, query }) {
 
 ### Implementing events
 
-Each event the interface defines must be one of your public events, emitted under the interface's name or under a name of your own that the map form renames (`created: ticket_created`). A listener on a `tickets` interface slot hears `tickets.created` either way, and none of your other public events through that slot.
+Each event the interface defines must be one of your public events, emitted under the interface's name or under a name of your own that the map form renames (`created: ticket_created`). A listener on a `tickets` interface slot hears `tickets.created` either way, and, once the catalog defines that major, none of your other public events through that slot.
 
 ### Landing a handoff
 
-A handoff lands on the page you mapped, a `:name` in its path taking that parameter (`view` with `key=I5-1042` lands on `/tickets/I5-1042`). A page is a path in your App starting with `/`, with no `#`; map `/` for a link with no parameters that suits your home page. Every other parameter arrives in the query, already checked against the interface (required, lengths, enum values, `uri` as http(s)), plus `interface` (the major, `tickets@1`), `from` (the calling page) and, for a link that declares `returns`, `returnTo`.
+A handoff lands on the page you mapped, a `:name` in its path taking that parameter (`view` with `key=I5-1042` lands on `/tickets/I5-1042`). A page is a path in your App starting with `/`, with no `#`; map `/` for a link with no parameters that suits your home page. Every other parameter arrives in the query, already checked against the interface (required, lengths, enum values, `uri` as http(s)), plus `interface` (the major, `tickets@1`) and, when the caller sent them, `from` (the calling page, passed on only when it is a page of this Informer or its Apps) and, for a link that declares `returns`, `returnTo`.
 
 - **Pre-fill, then let the person confirm.** Never act on a handoff alone: open the form filled in, save on their say-so.
 - **`confirmed=1` is a hint, not a guarantee.** Informer GO sets it when the person already typed the text in its Ask box, but anyone can write it into a link. Show the review step either way.
@@ -328,9 +328,9 @@ List the majors your code speaks, most preferred first, all of one interface. Th
 | `unset` | Apps implement it; no default chosen | A superuser, in Settings > Default apps |
 | `gap` | The default implements none of the slot's majors | A superuser picks another, or the default adds the major |
 | `none` | No installed App implements the slot's majors | Someone installs one |
-| `several` | The interface takes no default (`defaultApp: false`) | The author: declare the slot `all: true` (deploy warns `interface_dependency_needs_all` until then) |
+| `several` | The interface takes no default (`defaultApp: false`) and an implementer is installed (with none it reports `none`) | The author: declare the slot `all: true` (deploy warns `interface_dependency_needs_all` until then) |
 
-Deploy **warns, never fails,** when the slot resolves to nothing or names a major the catalog doesn't publish; an `optional: true` slot deploys without the warning.
+Deploy **warns, never fails,** when the slot resolves to nothing or names a major the catalog doesn't publish; an `optional: true` slot deploys without the warning. These slot warnings (`interface_dependency_needs_all` and the `unset` / `gap` / `none` ones) come back in the deploy response's `refs.warnings`, not `partialFailures`.
 
 ### What the slot offers
 
@@ -341,7 +341,7 @@ Deploy **warns, never fails,** when the slot resolves to nothing or names a majo
 | `context.<slot>.url(path)` | A link into that App's UI, as for `target: app` |
 | `context.<slot>.major()` | The agreed major, or `null` when the slot doesn't resolve. Async |
 
-**Operation arguments** are one object, split by the interface's definition: path-parameter fields fill the path, query fields go in the query string, body fields in the JSON body, and arguments the definition doesn't list are dropped. A path parameter is required and can't contain `/` (`400`). The answer comes back as from `request()`: the parsed body, a non-2xx throws. Identity, the one-hop limit (`508 app_dependency_depth_exceeded` on a second hop), the resolved App's `config.roles` and metering all apply, as for `target: app`. The App you call sees yours as `request.callerApp`.
+**Operation arguments** are one object, split by the interface's definition: path-parameter fields fill the path, query fields go in the query string, body fields in the JSON body, and arguments the definition doesn't list are dropped (once the server has the catalog's definition of the agreed major; before that nothing is dropped). A path parameter is required and can't contain `/` (`400`). The answer comes back as from `request()`: the parsed body, a non-2xx throws. Identity, the one-hop limit (`508 app_dependency_depth_exceeded` on a second hop), the resolved App's `config.roles` and metering all apply, as for `target: app`. The App you call sees yours as `request.callerApp`.
 
 **Speaking two majors:** branch on `major()` before relying on a newer major's operations:
 
@@ -361,7 +361,7 @@ All boom-shaped; read `err.output.payload.data` (`dependencyName`, `resourceType
 
 | Status | `errorCode` | When | Extra fields |
 |---|---|---|---|
-| 422 | `dependency_unbound` | The slot doesn't resolve: every operation, `request()` and `url()` (`major()` answers `null` instead) | `state`: `unset` / `gap` / `none` / `several`. The message names the remedy |
+| 422 | `dependency_unbound` | The slot doesn't resolve: every operation, `request()` and `url()` (`major()` answers `null` instead). An unresolved slot takes its operation names from the catalog copy, so with **no catalog copy** `context.tickets.search` is `undefined` and the call is a `TypeError`, not this: check `major()` first | `state`: `unset` / `gap` / `none` / `several`. The message names the remedy |
 | 422 | `interface_operation_unsupported` | The resolved App didn't implement that operation | `operation`, `major` |
 | 403 | `interface_route_not_public` | `request()` to a route the resolved App doesn't mark public | `method`, `url` |
 | 404 | `interface_app_unreachable` | An `all: true` handle for an App the slot doesn't reach at call time | `appId` |
@@ -371,7 +371,7 @@ All boom-shaped; read `err.output.payload.data` (`dependencyName`, `resourceType
 
 Pattern A (preferred): a route catches `dependency_unbound` and answers the `state` (the `server/work.js` example above), and the page explains it: `unset` / `gap` → "Ask an administrator to choose a default ticketing App in Settings > Default apps"; `none` → "Install a ticketing App"; `several` is the author's bug (declare `all: true`). Never fail silently.
 
-Pattern B (no `server/`; allowlist `GET /api/apps/*/dependencies` as SKILL.md's Pattern B does): `GET /api/apps/{id}/dependencies` reports an interface slot with `targetId: null`, `userCanBind: false`, `bound: true` only when it resolves to an App the requester can read, and `interface: { slug, refs, state, major, appId }` (`state` is `default` when it resolves). The setup checklist (`GET /api/apps/{id}/setup`) lists it as `kind: 'interface'` with the same `state` while unmet.
+Pattern B (no `server/`; allowlist `GET /api/apps/*/dependencies` as SKILL.md's Pattern B does): `GET /api/apps/{id}/dependencies` reports an interface slot with `targetId: null`, `userCanBind: false`, `bound: true` only when it resolves to an App the requester can read, and `interface: { slug, refs, state, major, appId }` (`state` is `default` when it resolves). The setup checklist (`GET /api/apps/{id}/setup`, which needs `GET /api/apps/*/setup` in `access.apis` too) lists it as `kind: 'interface'` with the same `state` while unmet.
 
 ## Reaching every implementer (`all: true`)
 
@@ -433,20 +433,20 @@ await window.__INFORMER__.handoff({ link: 'tickets@1.create', params: { subject:
 
 `handoff({ link, app?, params? })`: `link` is `<interface>.<link>` (or `<interface>@<major>.<link>`), `app` an App's id or natural id, `params` the link's parameters. `from` (the page, without query or fragment) is added for you.
 
-- **Standalone, or framed by another site** (an allowed site, `embedding:`): the page navigates to the handoff link and the promise resolves at once. A refusal shows on Informer's own "This Tickets link can't be opened" page and never reaches a `catch`.
+- **Standalone, or framed by another site** (an allowed site, `embedding:`): the page navigates to the handoff link and the promise resolves at once, so a refusal never reaches a `catch`. Only `handoff_unresolved` lands on Informer's own "This Tickets link can't be opened" page; every other refusal in the table below shows the browser a raw JSON error, so check a link's name and parameters in Informer GO, where the promise rejects with them.
 - **Inside Informer GO:** GO opens the receiving App in place. The promise rejects with the link's error (`err.statusCode`, `err.data.errorCode`), so say so in your UI, and rejects with the `401` when the session has ended.
 - **The receiving App** is the tenant's default for the interface (or the `app` you named, which must implement a major defining the link), and the signed-in person must be able to open it. The handoff is recorded in the receiving App's log.
 
 | Status | `errorCode` | Cause |
 |---|---|---|
-| 409 | `handoff_unresolved` (with `state`) | No App can take it: `unset`, `gap`, `none`, `several` (name the `app`), `unreadable` (the person can't open the default), `unlinked` (the default maps no page to the link) |
+| 409 | `handoff_unresolved` (with `state`) | No App can take it: `unset`, `gap`, `none`, `several` (name the `app`), `unreadable` (the person can't open the default), `unlinked` (the default, or the `app` you named, maps no page to the link) |
 | 404 | `handoff_unknown` | No interface here defines the link |
 | 404 | `handoff_unknown_app` | The named `app` doesn't exist, can't be opened, or is the calling App |
 | 400 | `handoff_not_implemented` | The named `app` implements no major defining the link |
 | 400 | — | A parameter the link refuses, a `returnTo` off this Informer or on a link without `returns`, a malformed `from` |
 | 503 | `interface_catalog_unavailable` | No catalog copy yet |
 
-Server-side, an `all: true` handle's `link(name, params)` builds the same link for a page to follow. The underlying route is `GET /_app/handoff/{interface}.{link}[/{app}]` on the calling App's origin (`/api/apps/{id}/view/_app/handoff/…` in path mode); a navigation redirects, `Accept: application/json` answers `{ appId, naturalId, path, query, url }`. Informer GO's own handoffs use `GET /api/app-handoffs/{interface}.{link}` (`inf:app-handoff`).
+Server-side, an `all: true` handle's `link(name, params)` builds the same link for a page to follow. The underlying route is `GET /_app/handoff/{interface}.{link}[/{app}]` on the calling App's origin (`/api/apps/{id}/view/_app/handoff/…` in path mode); a navigation redirects, `Accept: application/json` answers `{ appId, naturalId, path, query, url }`. `GET /api/app-handoffs/{interface}.{link}` (`inf:app-handoff`) also exists, for Informer GO; nothing in GO calls it yet.
 
 ## Default apps (what the administrator does)
 
@@ -456,7 +456,7 @@ The routes behind it, superuser only, for scripted setup:
 
 | Route | Does |
 |---|---|
-| `GET /api/app-defaults` (`inf:app-defaults`) | One row per interface: `state` (`default` / `stale` / `unset` / `none`), `implementers`, `gaps` (dependent slots reaching nothing, each with its `state`) |
+| `GET /api/app-defaults` (`inf:app-defaults`) | `{ available, lastError, items }`: `available: false` (with the License Manager's `lastError`) while the catalog hasn't loaded; `items` has one row per interface: `defaultAppId` (or `null`), `state` (`default` / `stale` / `unset` / `none`), `implementers`, `gaps` (dependent slots reaching nothing, each with its `state`) |
 | `PUT /api/app-defaults/{interface}` (`inf:app-default`) | `{ "appId": "<uuid>" }`, a published App implementing it. A partner's name keeps its slash (`/api/app-defaults/acme/expense`). `400 interface_takes_no_default` for `defaultApp: false` |
 | `DELETE /api/app-defaults/{interface}` | Clears it; slots go `unset`. `204` either way |
 | `GET /api/app-interfaces` (`inf:app-interfaces`) | The catalog's definitions, one per published major. **Any signed-in user** |

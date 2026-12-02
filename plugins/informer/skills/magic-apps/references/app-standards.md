@@ -4,7 +4,7 @@
 >
 > **Not in this file:** the App's own sign-up/login, OIDC issuers, "Sign in with Informer", and `public: true` / `server/public/**` basics — see `accounts-and-login.md`. The full `integrations:` field table and the deploy rules for `keys:`, `embedding:`, `clientAssertion` and `$env` addresses — see `informer-yaml.md`. The handler bag as a whole — see `server-routes.md`. Token-gated callbacks from other servers — see `webhooks.md`. Handoff links and app interfaces (opening a course App at `course@1.open`) — see `app-interfaces.md`.
 >
-> **Availability:** Informer **2026.2.0+** (I5-13519), all of it. Allowed sites, the published key set, `accounts.*` and `crossSite` exist only on an App served from its own origin (`platform?.originMode`); `jwt.sign` signs anywhere, but a verifier needs the key set, which only the App's origin publishes. Feature-detect `jwt` and `accounts` by presence — below 2026.2.0 neither is in the bag, so a destructured `jwt` is `undefined` — and `embedding:` with `platform?.capabilities?.embedding` (`true` for an App, `false` for a Magic Report, absent below 2026.2.0). The dev server mirrors none of it: with plugin 2.15.0+ `jwt.*` and `accounts.*` exist and throw (`jwt_failed`, `accounts_unavailable`) with a message to deploy, and `platform.capabilities.embedding` is `false`; with older plugins `jwt` and `accounts` are `undefined` in dev. Below 2026.2.0, see [Below 2026.2.0](#below-202620).
+> **Availability:** Informer **2026.2.0+** (I5-13519), all of it. Allowed sites, the published key set, `accounts.*` and `crossSite` exist only on an App served from its own origin (`platform?.originMode`); `jwt.sign` signs anywhere, but a verifier needs the key set, which only the App's origin publishes. Feature-detect `jwt` and `accounts` by presence — below 2026.2.0 neither is in the bag, so a destructured `jwt` is `undefined` — and `embedding:` with `platform?.capabilities?.embedding` (`true` for an App, `false` for a Magic Report, absent below 2026.2.0). The dev server mirrors none of it: with plugin 2.15.0+ `jwt.*` (in `server/` routes and channel handlers) and `accounts.*` (in `server/` routes) exist and throw (`jwt_failed`, `accounts_unavailable`) with a message to deploy, and `platform.capabilities.embedding` is `false`; a tool in the local agent runner gets no `jwt` (`undefined`), and with older plugins `jwt` and `accounts` are `undefined` in dev everywhere. Below 2026.2.0, see [Below 2026.2.0](#below-202620).
 
 None of these pieces knows any one standard. An LMS gateway App does LTI 1.3 with them, and Informer itself knows nothing about LTI:
 
@@ -31,7 +31,7 @@ embedding:
 
 - `embedding: true` asks with no hint; `false` or no key asks nothing; any other shape fails the deploy. `description` (≤ 500 chars) is the hint over the list in **Manage › Allowed sites**.
 - **The sites join `frame-ancestors`** on everything the App's own origin answers: its pages, assets, error pages and route responses. Informer's own pages — including the consent page where someone grants the App access — never take them. A change reaches every server within about ten seconds; a page already shown picks it up on its next load.
-- **Each site is one whole origin**: `https://`, a host, an optional port, nothing after it (`https://moodle.school.edu`). No wildcards, no path, query or credentials. `http://` only for `localhost`, `127.0.0.1`, `[::1]` and `*.localhost`. At most 20 sites, each ≤ 300 chars, saved in origin form without repeats.
+- **Each site is one whole origin**: `https://`, a host, an optional port, nothing after it (`https://moodle.school.edu`). No wildcards, no path, query or credentials. `http://` only for `localhost`, `127.0.0.1` and `*.localhost` (not `[::1]`: a frame policy can't name a bracketed IPv6 address, so it is refused). At most 20 sites, each ≤ 300 chars, saved in origin form without repeats.
 - **The list belongs to the installation**, not the manifest: a redeploy leaves it as it is. **Removing `embedding:`** stops every saved site at the next deploy and keeps the list; while the App doesn't ask, sites can be removed but none added (`409`).
 - **Magic Reports can't declare `embedding:`** — the deploy fails; the App must be promoted.
 - **Tell the installer in the App's own setup screen or `docs.html`** to add their platform's address under Manage › Allowed sites, or its frames stay blank. A blank frame or the browser's own refusal page means the platform's address isn't on the list or doesn't match it exactly (`https://moodle.school.edu` ≠ `https://lms.school.edu`).
@@ -76,10 +76,10 @@ try {
 ```
 
 - `jwt.verify(token, options)` → `{ header, payload }`. `options.keys` is required: a key set `{ keys: [...] }`, an array of JWKs, or one PEM public key (≤ 100 keys). Then `exp`, `nbf`, `maxAge` (seconds since `iat`), `issuer`, `audience` (string or array each). A token without `exp` is refused unless `requireExpiry: false`; `clockTolerance` defaults to 60 s, at most 600; `algorithms` narrows the accepted list.
-- **Asymmetric only**: `RS256/384/512`, `PS256/384/512`, `ES256/384/512`, `EdDSA`. `none` and HMAC are refused, so a public key can never stand in for an HMAC secret — check HMAC with `crypto.verifyHmac`. A token whose header names a `kid` is checked only with that `kid`'s key.
+- **Asymmetric only**: `RS256/384/512`, `PS256/384/512`, `ES256/384/512`, `EdDSA`. `none` and HMAC are refused, so a public key can never stand in for an HMAC secret — check HMAC with `crypto.verifyHmac`. A token whose header names a `kid` is checked only with that `kid`'s key from a key set or JWK array; a bare PEM key has no `kid`, so it is tried whatever `kid` the token names.
 - **No network.** Fetch the key set through an Integration or dependency slot, cache it as you see fit, and fetch again when a token names a `kid` you don't have.
 - `jwt.decode(token)` → `{ header, payload }` **unchecked** — only for choosing keys (`iss`, `kid`). Never trust it.
-- `jwt` is in the bag of server routes, webhooks, tools (`tools/`, `mcp/`, `cli/`), channel handlers and channel actors. Every method is async.
+- `jwt` is in the bag of server routes, webhooks, tools (`tools/`, `mcp/`, `cli/`), channel handlers and channel actors on a deployed App. Every method is async. In dev, see [Dev server](#dev-server).
 
 Every failure throws an `Error` with a stable `err.code`:
 
@@ -111,7 +111,7 @@ For a route that sends a browser through another site and back and must know **t
 - **Only while answering a browser's request on the App's own origin, before the handler responds.** Not after `respond()`, not from an automation or another App's `request()`, not in path mode — those throw `accounts_no_browser`. `accounts` is in the bag of server routes and webhooks only, and a webhook delivery has no browser, so there it always throws `accounts_no_browser`.
 - **Needs `https`** (or a `localhost` apps address): on a plain-http apps address the cookie can't ride another site's post, and a cross-site return finishes nothing.
 - **One browser context.** A launch inside the platform's frame whose next step opens a new tab loses its state there (the partitioned cookie stays behind). Ask the platform to open the tool in a new window.
-- **It signs nobody in.** Who the person is comes from the App's sign-in doors: Informer, a domain an administrator binds to the App (a school's Microsoft or Google sign-in, listed by `GET /_auth/providers` on the App's origin, each with a `start` path that takes `?to=`), or the App's own `accounts.issuers` (`accounts-and-login.md`). A launch proves what the platform says; the person still signs in through a door, and the App links the two.
+- **It signs nobody in.** Who the person is comes from the App's sign-in doors: Informer, a domain an administrator binds to the App (a school's Microsoft or Google sign-in, listed by `GET /_auth/providers` on the App's origin while the App declares `accounts:`, each with a `start` path that takes a `to` return address), or the App's own `accounts.issuers` (`accounts-and-login.md`). A domain door's `start` already has a query (`?method=…`), so append `&to=` to it, never `?to=`, or the door answers `404`. The `to` should be a page path: the Informer door lands it as the tail of the App's view URL, where an `/api/...` path reaches the API, not the page. A launch proves what the platform says; the person still signs in through a door, and the App links the two.
 
 | `err.code` | Cause |
 |---|---|
@@ -129,10 +129,10 @@ export const config = { crossSite: true };
 ```
 
 - **Always signed out.** `request.user` is `null` and `request.roles` `[]` whatever cookie the browser attached, and the session doesn't slide on it — a forged post can do only what a signed-out visitor can. The same route posted from the App's own pages keeps the session.
-- **The form arrives as its raw string** in `request.body` (`application/x-www-form-urlencoded`); split on `&` and `=` and decode each part (the sandbox has no `URLSearchParams`). A JSON body arrives parsed. **Multipart is refused** with `415` (`Server routes do not accept multipart bodies`).
-- **The App must be `public: true`.** On an App that isn't, a cross-site post carries no session and is a `401` before it reaches the route.
+- **The form arrives as its raw string** in `request.body` (`application/x-www-form-urlencoded`) at `/api/public/<path>`; split on `&` and `=` and decode each part (the sandbox has no `URLSearchParams`). A JSON body arrives parsed. The same route reached at `/api/_server/public/<path>` gets the form already parsed into an object, so a handler meant for both checks `typeof request.body === 'string'` first. **Multipart is refused** with `415` (`Server routes do not accept multipart bodies`).
+- **The App must be `public: true`.** On an App that isn't, a cross-site post from a browser with no session cookie is a `401` before it reaches the route. A browser already signed in to the App does reach it, so a developer's own test passes while a real learner's first launch fails: test signed out.
 - **Never a platform API.** A cross-site post to a path in the App's `access.apis` is `403` `cross_site_platform_api`, whatever cookie rides.
-- **Only `POST`, only under `server/public/`.** A cross-site post to a public route without `crossSite` is `403` `cross_site_not_accepted`; a post with no `Origin` counts as a cross-site post (refused the same way, or taken signed out by a `crossSite` route), and any other method is a plain `403 Cross-origin request rejected`. `crossSite` on a file outside `server/public/`, or with no `POST`, is ignored with a deploy warning — and neither `crossSite` nor `anonymous` can be claimed from a file's own `config`; only where the file sits decides.
+- **Only `POST`, only under `server/public/`.** A cross-site post to a public route without `crossSite` is `403` `cross_site_not_accepted`; a post with no `Origin` counts as a cross-site post (refused the same way, or taken signed out by a `crossSite` route), and any other method is a plain `403 Cross-origin request rejected`. `crossSite` comes from the file's own `config`, but counts only on a `POST` handler under `server/public/`: anywhere else it is ignored with a deploy warning. `anonymous` can't be claimed from `config` at all; only where the file sits decides.
 
 Refusals are `403` with `message: 'Cross-origin request rejected'` and `data: { errorCode, method, path }`. A webhook is not the place for a browser's form: webhooks are server-to-server, token-gated, and carry no browser (`webhooks.md`).
 
@@ -158,7 +158,7 @@ integrations:
     clientAssertion: lti          # or { key: lti, audience: <aud other than the token URL, or $env.KEY> }
 ```
 
-Each token request sends `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and a fresh RFC 7523 assertion (`iss` and `sub` the client id, `aud` the token URI, a new `jti`, five minutes to live). Register the App's `/.well-known/jwks.json` with the provider. Only the App's deploy (or its Secrets, for a `$env` address) changes the Integration's addresses or `clientAssertion`; a hand edit is a `400`, so the App's key never signs for an address someone else chose. Field rules and every error code (`integration_assertion_unavailable`, `integration_env_unset`, `integration_token_uri_invalid`, `jwt_key_unreadable`): `informer-yaml.md` → "Signing in with an App key" and "Addresses only the installer knows".
+Each token request sends `client_assertion_type=urn:ietf:params:oauth:client-assertion-type:jwt-bearer` and a fresh RFC 7523 assertion (`iss` and `sub` the client id, `aud` the token URI, a new `jti`, five minutes to live). Register the App's `/.well-known/jwks.json` with the provider. Only the App's deploy (or its Secrets, for a `$env` address) changes the Integration's addresses or `clientAssertion`; a hand edit is a `400`, so the App's key never signs for an address someone else chose. Field rules and every error code (`integration_assertion_unavailable`, `integration_env_unset`, `integration_token_uri_invalid`, `jwt_key_unreadable`): `informer-yaml.md` → "Client credentials and signing in with an App key (`clientAssertion`)" and "Addresses only the installer knows".
 
 ## Who sets Secrets and Allowed sites — `app:manage`
 
@@ -170,10 +170,12 @@ A Secret can decide where the App's signed assertion or a credential goes, or wh
 
 ## Worked example — an LMS gateway doing LTI 1.3
 
-One LMS per install. An administrator registers the App with the LMS from the addresses the App lists (its launch and login routes, its `/.well-known/jwks.json`), enters what the LMS gives back in Secrets, and adds the LMS address under Allowed sites.
+One LMS per install. An administrator registers the App with the LMS from the addresses the App lists (its launch and login routes, its `/.well-known/jwks.json`), enters what the LMS gives back in Secrets, adds the LMS address under Allowed sites, and binds the school's sign-in to the App.
 
 ```yaml
 public: true                     # crossSite routes need it
+accounts:
+  tenant: {}                     # the school's sign-in door; without accounts: no domain can be bound
 embedding:
   description: Your learning platform's address, such as https://school.instructure.com
 keys:
@@ -195,28 +197,42 @@ integrations:
 export const config = { crossSite: true };
 
 export async function POST({ request, jwt, accounts, context, env }) {
+    // jwt.verify skips iss / aud when the option is undefined: refuse rather than accept any token the platform signed
+    if (!env.LTI_ISSUER || !env.LTI_CLIENT_ID) return { status: 503, body: { error: 'This tool is not set up yet.' } };
     const form = Object.fromEntries(request.body.split('&').map(p => p.split('=').map(v => decodeURIComponent(v.replace(/\+/g, ' ')))));
     const kept = await accounts.finishSignIn(form.state);          // what the login step kept, for this browser only
     const keys = await context.lms_keys.request({ url: env.LTI_KEYS_URL });
     const { payload: claims } = await jwt.verify(form.id_token, { keys, issuer: env.LTI_ISSUER, audience: env.LTI_CLIENT_ID });
     if (!kept || kept.nonce !== claims.nonce) return { status: 401, body: { error: 'Open the link again from your course.' } };
     const next = await accounts.beginSignIn({ data: { sub: claims.sub, email: claims.email || null } });
-    return { status: 303, headers: { location: `/api/public/lti/go?state=${next.state}` } };
+    return { status: 303, headers: { location: `/lti/finish?state=${next.state}` } };   // a page, not an /api/ path
 }
 ```
 
-3. **Sign the person in, then link them** — a route that sees both a signed-out and a signed-in visitor, so it sits under `server/public/` (a route outside it answers a signed-out visitor `401` before the handler):
+3. **Sign the person in, then link them.** `/lti/finish` is a page of the App. It posts the state to a route outside `server/public/`, which answers a signed-out visitor `401` before the handler; on a `401` the page sends the person through a sign-in door and back to itself:
 
 ```javascript
-// server/public/lti/go.js
-export async function GET({ request, accounts, query }) {
-    const here = `/api/public/lti/go?state=${request.query.state}`;
-    // /signin is the App's own page: it lists GET /_auth/providers and follows the school's door with ?to=
-    if (!request.user) return { status: 303, headers: { location: `/signin?to=${encodeURIComponent(here)}` } };
-    const launch = await accounts.finishSignIn(request.query.state);
+// server/lti/link.js  →  POST /api/lti/link, signed-in only
+export async function POST({ request, accounts, query }) {
+    const launch = await accounts.finishSignIn(request.body.state);
     if (!launch) return { status: 400, body: { error: 'Open the link again from your course.' } };
-    await query('INSERT INTO links (lti_sub, username) VALUES ($1, $2) ON CONFLICT (lti_sub) DO NOTHING', [launch.data.sub, request.user.username]);
-    return { status: 303, headers: { location: '/' } };
+    // request.user.id is in both shapes (an Informer viewer and an app account); username is not
+    await query('INSERT INTO links (lti_sub, user_id) VALUES ($1, $2) ON CONFLICT (lti_sub) DO NOTHING', [launch.data.sub, request.user.id]);
+    return { linked: true };
+}
+```
+
+```javascript
+// src/LtiFinish.jsx (the /lti/finish page), on load
+const state = new URLSearchParams(location.search).get('state');
+const res = await fetch('/api/lti/link', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ state }) });
+if (res.status === 401) {
+    const { providers } = await (await fetch('/_auth/providers')).json();
+    const door = providers.find(p => p.kind === 'domain') ?? providers[0];   // or let the person choose
+    const here = `/lti/finish?state=${encodeURIComponent(state)}`;
+    location.href = `${door.start}${door.start.includes('?') ? '&' : '?'}to=${encodeURIComponent(here)}`;
+} else if (res.ok) {
+    location.replace('/');
 }
 ```
 
@@ -226,13 +242,13 @@ Register the tool to open in a new window: inside the platform's frame, a sign-i
 
 ## Dev server
 
-`npm run dev` mirrors none of this — test on a deployed App on an origin-mode `https` server. With plugin 2.15.0+ the dev bag carries `jwt` (`sign` / `verify` / `decode`) and, in `server/` handlers only, `accounts` (`beginSignIn` / `finishSignIn`); every method throws, `err.code` `jwt_failed` or `accounts_unavailable`, with a message to deploy. `platform.capabilities` reports `embedding: false`, `publicAccess: false` and `accounts: false`, and the dev server sends no frame policy. With older plugins `jwt` and `accounts` are `undefined` in dev, so guard with `if (!jwt) …` / `platform?.version === 'dev'` rather than letting a handler hit a `TypeError`.
+`npm run dev` mirrors none of this — test on a deployed App on an origin-mode `https` server. With plugin 2.15.0+ the dev bag of `server/` routes and channel handlers carries `jwt` (`sign` / `verify` / `decode`) and, in `server/` handlers only, `accounts` (`beginSignIn` / `finishSignIn`); every method throws, `err.code` `jwt_failed` or `accounts_unavailable`, with a message to deploy. The local agent runner builds its own bag without `jwt`, so a tool sees `undefined` there. `platform.capabilities` reports `embedding: false`, `publicAccess: false` and `accounts: false`, and the dev server sends no frame policy. With older plugins `jwt` and `accounts` are `undefined` in dev, so guard with `if (!jwt) …` / `platform?.version === 'dev'` rather than letting a handler hit a `TypeError`.
 
 ## Below 2026.2.0
 
 There is no `keys:`, `embedding:`, `jwt`, `accounts`, `crossSite`, `clientCredentials` or `$env` address on an older server, and no fallback inside the platform for showing an App in another site's frame, a published key set, or a form another site posts (the App origin refuses it). What still works:
 
-- **Checking a signature by hand**: `crypto.verify(algorithm, data, signature, publicKey)` checks an RSA/ECDSA signature against a PEM key on every release; split the token, `base64UrlDecode` its parts, and check `exp` / `iss` / `aud` yourself. Prefer `jwt.verify` wherever the target is 2026.2.0+.
+- **Checking a signature by hand**: `crypto.verify(algorithm, data, signature, publicKey)` checks an RSA signature (`RS256`) against a PEM key on every release; split the token, `base64UrlDecode` its parts, and check `exp` / `iss` / `aud` yourself. **Not ES256:** a token's ECDSA signature is raw `r||s`, and `crypto.verify` with a PEM key expects DER, so it answers `false` for a good token. Prefer `jwt.verify` wherever the target is 2026.2.0+.
 - **Signing**: only HMAC (`crypto.hmac` with a secret in `env`), for a receiver that accepts a shared secret.
 
 Record `requires: { informer: '>=2026.2.0' }` in an App that depends on any of this.
