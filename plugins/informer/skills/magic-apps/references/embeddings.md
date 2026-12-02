@@ -115,7 +115,7 @@ Clear `embed_failed` when the row's content changes: a tombstone matches on cont
 | `chunking` | `none` (row = one embedding, the default), `prose` (markdown-aware recursive splitting with heading breadcrumbs), or `code` |
 | `maxTokens` | Chunk budget for `prose`/`code`: 16–8191, default 512. Not allowed under `none` |
 | `overlapTokens` | Tokens carried from each chunk into the next for `prose`/`code`: default `min(64, maxTokens / 8)`, and **at most half of `maxTokens`** (checked at deploy). Above half each chunk advances by less than it repeats, and the tokens billed grow superlinearly in the ratio. Not allowed under `none` |
-| `on` | Event names (from `emit()`) that trigger a run; a single string is accepted |
+| `on` | Event names (from `emit()`) that trigger a run; a single string is accepted. **2026.2.0+** a name may be another App's public event as `<slot>.<event>` (see `app-interfaces.md`) |
 | `cron` | A five-field cron schedule; desugars into an automation that triggers runs |
 | `batchSize` | Rows requested per `GET` (1–1000, default 100) |
 | `timeout` | Sandbox wall-clock per handler invocation: 1000–300000 ms, default 30000 |

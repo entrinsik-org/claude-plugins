@@ -1,6 +1,6 @@
 ---
 name: marketplace-publishing
-description: Publishing an Informer App to the marketplace — the tag-driven CI flow (`informer-ci` for keyless GitHub OIDC publishing to one or more marketplaces, `informer-publish` for key-based publishing anywhere), trusted publishers and the `INFORMER_MARKETPLACES` list, semver release channels (stable vs beta prereleases), the CHANGELOG/release-notes convention, vendor publish keys (`lmpub_…`, self-serve from Informer GO), the `informer` block in package.json, listing screenshots (the `screenshots/` folder), pack-to-pack dependencies (`target: pack` — "Works with" another marketplace pack), the pack's published API contract (the frozen per-version `openapi.json`, the listing's Integrate tab, and the public-API-changed-without-a-major-bump publish warning), and the GitHub Actions setup. Use when setting up or running marketplace publishing for an Informer App repo — anything about tagging a release, changelog/release notes, CI publishing, trusted publishing, OIDC, publishing to several License Managers, publish keys, listing description/screenshots, channels, depending on another marketplace pack, or a pack's public API surface at publish time.
+description: Publishing an Informer App to the marketplace — the tag-driven CI flow (`informer-ci` for keyless GitHub OIDC publishing to one or more marketplaces, `informer-publish` for key-based publishing anywhere), trusted publishers and the `INFORMER_MARKETPLACES` list, semver release channels (stable vs beta prereleases), the CHANGELOG/release-notes convention, vendor publish keys (`lmpub_…`, self-serve from Informer GO), the `informer` block in package.json, listing screenshots (the `screenshots/` folder), pack-to-pack dependencies (`target: pack` — "Works with" another marketplace pack), the pack's published API contract (the frozen per-version `openapi.json`, the listing's Integrate tab, and the public-API-changed-without-a-major-bump publish warning), app interfaces at publish time (a pack that `implements:` one, and a publisher's own interfaces through `/api/marketplace/publisher/interfaces`), and the GitHub Actions setup. Use when setting up or running marketplace publishing for an Informer App repo — anything about tagging a release, changelog/release notes, CI publishing, trusted publishing, OIDC, publishing to several License Managers, publish keys, listing description/screenshots, channels, depending on another marketplace pack, or a pack's public API surface at publish time.
 ---
 
 # Publishing an Informer App to the Marketplace
@@ -393,6 +393,49 @@ surface a life of its own:
 This is the enforcement half of the `requires` discipline above: consumers pin
 `requires: ">=1.2 <2"` trusting your major to mean something; the publish warning is what
 keeps that promise honest from your side.
+
+## App interfaces (a pack that implements one, or an interface of your own)
+
+**Informer 2026.2.0+.** An app interface (`tickets@1`, a partner's `acme/expense@1`) is a
+published contract of operations, links and events that any App can implement and other Apps
+depend on with `target: interface`. Authoring both sides lives in the **magic-apps** skill,
+`references/app-interfaces.md`. What publishing adds:
+
+- **Operations are checked at publish too.** A pack whose `informer.yaml` declares
+  `implements:` has its operations matched against the pack's frozen OpenAPI document, the
+  same check deploy makes (one route per operation, method, path parameters, declared
+  `schema` types), and it **warns**, never blocks.
+- **The frozen document carries the markers** (`@entrinsik/vite-plugin-informer`
+  **2.15.0+**): each route's `config.implements` becomes `x-informer-interface`, and
+  the implementing method is marked public. `informer-publish` can't tell which method of a
+  file implements an operation when the file serves more methods than it lists markers, so it
+  marks none of them public and warns: move the methods that implement no operation to a file
+  of their own.
+- **Implementing is not being chosen.** An installed pack answers other Apps' interface slots
+  only once a superuser makes it the tenant's default (the install dialog offers it). Say so in
+  the listing. Two exceptions need no default: an `all: true` slot reaches every implementer
+  its identity can read, and an interface with `defaultApp: false` takes no default at all.
+
+**Publishing an interface of your own.** A publisher's account owns the interfaces under its
+handle (`<handle>/<name>`), created, versioned and published from its console (Studio) through
+`/api/marketplace/publisher/interfaces`, proxied to the License Manager under the instance's
+own connection. Every route needs the marketplace publish permission
+(`permission.marketplace.publish`):
+
+| Route | Does |
+|---|---|
+| `GET` / `POST /api/marketplace/publisher/interfaces` | List the account's interfaces / create one (`{ "slug": "<handle>/expense" }`) |
+| `GET` / `DELETE /api/marketplace/publisher/interfaces/{id}` | Read / delete one |
+| `POST /api/marketplace/publisher/interfaces/{id}/versions` | Add a major |
+| `PUT` / `DELETE /api/marketplace/publisher/interfaces/{id}/versions/{major}` | Edit / delete a draft major |
+| `POST /api/marketplace/publisher/interfaces/{id}/versions/{major}/_publish` | Publish it |
+
+The request and response shapes are the License Manager's, and so are its refusals (a
+definition it rejects, a major already frozen: `400` / `409` as it answers them); another
+account's interface id is a `404`. A publish refreshes this installation's interface catalog
+at once, so your own deploys see the new major; other installations copy it at their next
+catalog refresh (after a license change, or once their copy is 15 minutes old). Needs a
+License Manager that serves the publisher interface routes (LM-148).
 
 ## Publishing — the actual steps
 

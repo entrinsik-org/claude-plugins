@@ -1,8 +1,8 @@
 # Agents (Event-Driven AI Automation)
 
-> **Load this reference when:** declaring agents in `informer.yaml`, writing tool files under `tools/`, emitting events from server routes or other agent tools (agent chaining), scheduling agents via cron, or working with the agent REST API.
+> **Load this reference when:** declaring agents in `informer.yaml`, writing tool files under `tools/`, emitting events from server routes or other agent tools (agent chaining), scheduling agents via cron, working with the agent REST API, or the `loadSkill` tool an agent gets when the App has skills.
 >
-> **Not in this file:** an interactive copilot the user chats with inside the App — see `copilot.md`. Server route handlers (which often emit events) — see `server-routes.md`. The sandbox helpers (`query`, `fetch`, `emit`, `notify`, `email`, `log`) are documented in detail in `server-routes.md`; agent tools use the same sandbox. Live frames to open pages (`broadcast()`, and relaying `emit()`-ed events to a channel via the `channels:` block) — see `channels.md`.
+> **Not in this file:** an interactive copilot the user chats with inside the App — see `copilot.md`. Server route handlers (which often emit events) — see `server-routes.md`. The sandbox helpers (`query`, `fetch`, `emit`, `notify`, `email`, `log`) are documented in detail in `server-routes.md`; agent tools use the same sandbox. Live frames to open pages (`broadcast()`, and relaying `emit()`-ed events to a channel via the `channels:` block) — see `channels.md`. Public events between Apps, and routes that events start (`automations:` with `on`) — see `app-interfaces.md`.
 
 Apps can define **agents** — AI-powered workflows that listen for events, execute tools, and chain together to automate complex tasks. Agents are declared in `informer.yaml`, run server-side in isolated V8 sandboxes, and have access to the app's workspace database, API whitelist, and custom tools.
 
@@ -231,6 +231,17 @@ agents:
 2. **At agent execution time**, the executor loads each assistant and collects its `instructions` field.
 3. Assistant instructions are prepended to the system prompt **before** toolkit instructions.
 
+## Skills (`loadSkill`)
+
+**2026.2.0+.** When the App has [skills](skills.md) (`mcp/skills/<name>/SKILL.md`), every agent of the App gets them with nothing to declare:
+
+- **A `## Skills` table** (name and `description` of each) is appended to the system prompt, after the assistant and toolkit instructions, telling the model to load a skill before a task it describes and follow it.
+- **A `loadSkill` tool:** `loadSkill({ skill })` returns the skill's `SKILL.md` followed by the list of its other files, and `loadSkill({ skill, file })` one of those files. `skill` is an enum of the visible skills; a file the skill doesn't list returns `{ error }` naming the ones it has. A file over the agent's large-output threshold (at least 50,000 characters, more for a model with a larger context) returns `{ error }` with its size rather than the text: split it into smaller files the skill lists.
+- **Roles apply.** The agent sees the skills the user it acts as may see (`metadata.roles` against that user's App roles). When none are visible, there is no table and no `loadSkill`.
+- **An agent tool named `loadSkill` wins.** If the agent binds its own tool by that name, the App's skills are left out of that agent entirely (the server logs a warning).
+
+Skills keep a long procedure out of `instructions` until the task needs it, and the same skill also reaches MCP clients and Informer's chat. Local agent runs under `npm run dev` get no skills: deploy to try one. A tool an agent calls cannot ask a person anything: `ask()` / `askUrl()` reject there (`mcp.md`).
+
 ## Events
 
 Events are the trigger mechanism for agents. They can be emitted from:
@@ -289,6 +300,25 @@ export async function handler({ args, query, emit }) {
     return { updated: true };
 }
 ```
+
+### Events from other Apps (**2026.2.0+**)
+
+An agent can also listen for another App's **public** events (`public: true` in that App's `events:`) through one of its own dependency slots — `target: app`, `target: pack` or `target: interface` — as `<slot>.<event>`:
+
+```yaml
+dependencies:
+  kanban:
+    target: pack
+    pack: kanban
+    requires: ">=2.0.0"
+
+agents:
+  follow-up:
+    instructions: When a ticket closes, tell the customer who reported it.
+    on: kanban.status_changed
+```
+
+The event arrives only when the slot reaches the publisher and the listening App's owner can read it; drafts get none. It can arrive twice (retries), so tools must be safe to repeat; payloads carry identifiers, so read details through the slot. What the run emits counts toward a 3-App chain limit, so writing back to the publisher can't loop. For plain code instead of a model, an `automations:` entry with `on:` calls a route on the event, before the agents listening for it. Every rule, marking your own events public, and interface event names: `app-interfaces.md`.
 
 ## Handling Failures
 
@@ -395,6 +425,7 @@ For each matching agent:
 - Loads the AI model and tool bundles from `tools/`
 - Loads assistant instructions declared in the agent's `assistants` array and merges them into the system prompt
 - Loads toolkit tools declared in the agent's `toolkits` array (namespaced tool defs + system instructions)
+- **2026.2.0+:** adds `loadSkill` and a skills table to the system prompt when the App has skills the run's user may see ([Skills](#skills-loadskill))
 - Calls the AI with the system prompt (from `instructions` + assistant instructions + toolkit instructions), the event payload, and all available tools
 - The AI can call tools (up to 20 steps) — custom tools run in isolated V8 sandboxes, toolkit tools delegate to their driver
 - Run is marked `completed` or `failed` with execution steps and token usage

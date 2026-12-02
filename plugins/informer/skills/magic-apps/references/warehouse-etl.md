@@ -355,6 +355,13 @@ automations:
     payload: {}
 ```
 
+**2026.2.0+** An entry can also take `on` (one event or a list), beside or
+instead of `interval`, so an event starts the sync: the App's own event, or
+a public event of an App it depends on (`on: source.records_changed`). The
+route gets `{ event, payload, sourceAppId }` as its body in place of
+`payload:`. Retries, methods and the rest: `app-interfaces.md` →
+"Automations that events start".
+
 What the platform provides (observation, not orchestration):
 
 - `GET  /api/apps/{id}/tasks` — the app's task ledger (progress, receipts,

@@ -1,6 +1,8 @@
 # App APIs — discovering contracts, typed integration, and publishing your own
 
 > **Load this reference when:** integrating with another App or pack (writing `context.<slot>.request()` calls against a `target: app` / `target: pack` slot), fetching an App's API contract (`openapi.json`), setting up typed dev bindings (`.informer/app-deps.d.ts`), or making your own App integratable (`export const description` / `export const schema`, `config.api = 'public'`, a root `API.md`).
+>
+> **Not in this file:** depending on an app interface instead of one App (`target: interface`), implementing one (`implements:`, `config.implements`), public events and handoffs — see `app-interfaces.md`.
 
 **Version floors:** the `openapi.json` endpoint requires Informer **≥ 2026.1.1** (older servers 404 it). Typed `.d.ts` generation requires `@entrinsik/vite-plugin-informer` **≥ 2.6.0-beta.2**. For feature detection at runtime prefer `platform.capabilities` (handler bag) / `window.__INFORMER__.platform` (browser) over version checks; `GET /api/about` (open) returns the build version when a version is genuinely needed, and `requires: { informer: '>=…' }` in informer.yaml states a hard floor (see `informer-yaml.md`).
 
@@ -20,7 +22,8 @@ Access matches app visibility: if you can see the App (read access), you can rea
 | Query/body/response shapes | The handler's `export const schema` (when declared) |
 | Operation description | The handler's `export const description` |
 | `x-informer-roles` | The handler's `config.roles` — the role a caller's user must hold |
-| `x-informer-public: true` | The handler's `config.api = 'public'` — the author-curated public surface |
+| `x-informer-public: true` | The handler's `config.api = 'public'` — the author-curated public surface. **2026.2.0+** also the method that implements an interface operation (`config.implements`) |
+| `x-informer-interface` | **2026.2.0+** The handler's `config.implements` markers (`tickets.search`) — see `app-interfaces.md` |
 | `info.description` | The App's root `API.md` — the author's integration guide, recipes included |
 
 **Fetch the contract before writing any `context.<slot>.request()` call.** Never guess a target's routes from its source or from route names — the contract is the single source of truth for what exists, what parameters are required, and what roles a call needs.
@@ -35,6 +38,7 @@ Routes marked `x-informer-public: true` are the surface the author invites you o
 |---|---|---|
 | Integrating with an App **on this instance** (yours or a colleague's) | `target: app` | `defaultBinding: <app-uuid>` binds at deploy |
 | Your app will be **published to the marketplace** and depends on another **marketplace pack** | `target: pack` | The pin (`pack:` slug + `requires:` range) resolves to the installer's local copy — no binding to manage |
+| Any App that does the job will do (whichever help desk the tenant uses), through a published **app interface** such as `tickets@1` | `target: interface` (**2026.2.0+**) | None: the tenant's default App for the interface, chosen by a superuser in Settings > Default apps — see `app-interfaces.md` |
 
 The pack form is author-owned, version-gated (calls 422 cleanly when the installed version is outside `requires`), and self-healing across the target's reinstalls — full mechanics in the **marketplace-publishing** skill. Either way, handler code is identical: `await context.<slot>.request({ method, url, params, data })`, and both resolve to the target's `server/` routes with the same one-hop limit.
 
@@ -86,6 +90,8 @@ export const config = { api: 'public', roles: ['dev'] };
 ```
 
 Marks every method this file exports as part of your **public contract** (`x-informer-public: true` in the document). Unmarked routes stay reachable but unadvertised — you can refactor them freely. Mark deliberately: the public surface is a compatibility promise, and (for marketplace packs) breaking it without a major version bump warns at publish time.
+
+**2026.2.0+** When your App implements an app interface, the public surface is also the **only** thing a `target: interface` slot's `request()` reaches: an unmarked route is a `403 interface_route_not_public` to such a caller, though a `target: app` or `target: pack` slot can still call it. A route marked with `config.implements` (`'tickets.search'`) is public for the method that implements the operation, not for the file's other methods. See `app-interfaces.md`.
 
 ### 2. Describe the contract — `description` + `schema`
 

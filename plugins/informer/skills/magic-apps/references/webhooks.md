@@ -68,6 +68,8 @@ export async function POST({ query, request, fetch, emit, log, crypto, env }) {
 | **`notify()` / `email()`** | Available | Available (run as the app owner) |
 | **Use case** | App-internal CRUD, user-specific logic | External service callbacks |
 
+**A browser form another site posts is not a webhook.** An LTI launch or a payment provider sending the buyer back arrives in the person's browser, from another site's page, with no token. That is a `POST` under `server/public/` with `config.crossSite: true` (**2026.2.0+**, signed out, `public: true` Apps) — see `app-standards.md`. Webhooks are for servers calling the App.
+
 External callers must include a webhook token in the URL — the handler runs only if the token verifies against the app's webhook secret **and** its token row still exists. See below for how to get one. Nothing in the bag identifies the caller: `request.user` is always the owner, so don't test it to tell a webhook call from anything else or to decide who sent it — the provider's body signature is the caller's proof.
 
 ## Getting a Webhook URL
@@ -124,6 +126,8 @@ Webhook handlers receive the **same bag as server routes** (see `server-routes.m
 | `notify(user, message)` / `email(to, message)` | Enqueue a push notification / email |
 | `respond(response)` | Send early response while handler continues in background. Same shape as handler return: plain value (wrapped as 200 JSON), `{ status, body }`, or `{ status, headers, body, encoding: 'base64' }` for binary. **2026.1.4+** the work after it is billed, capped by `app.routes.maxBackgroundPerApp`, and logged to the Logs tab when it fails — see `server-routes.md`. |
 | `crypto` | `hmac`, `hash`, `randomUUID`, `randomBytes`, `timingSafeEqual`, `verifyHmac`, `encrypt`/`decrypt` (AES-256-GCM), `verify` — all async. Use `verifyHmac` for signature checks. See `server-routes.md`. |
+| `jwt` | **2026.2.0+** `sign` with the App's own `keys:` (a signed webhook the receiver checks against the App's `/.well-known/jwks.json`), `verify` / `decode` tokens others sign. See `app-standards.md`. |
+| `accounts` | **2026.2.0+** Present, but a delivery comes from another server, never a browser, so `beginSignIn` / `finishSignIn` always throw `accounts_no_browser` here. Outside sign-ins belong on `server/` routes — `app-standards.md`. |
 | `markdown(text)` | Convert markdown text to HTML (async). Uses `marked`. |
 | `extractText(data, contentType)` | Extract plain text from a base64 file (PDF, Excel, Word, text/*), async. Throws on unsupported types. See `server-routes.md`. |
 | `log(message, data?)` | Structured logging. Also `log.info()`/`log.warn()`/`log.error()`/`log.debug()`. Writes to `app_log`. See "Using `log()`" in `server-routes.md`. |

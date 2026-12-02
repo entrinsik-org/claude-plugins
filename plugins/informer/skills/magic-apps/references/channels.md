@@ -85,7 +85,7 @@ Every `emit('order_created', payload)` now does two things: creates the durable 
 | Field | Type | Description |
 |---|---|---|
 | `description` | string, optional | Author-facing note, ≤ 500 chars |
-| `on` | string or non-empty string[], **required** | Event names to relay into this channel. Persisted as an array on `app.defn.channels` |
+| `on` | string or non-empty string[], **required** | Event names to relay into this channel. Persisted as an array on `app.defn.channels`. **2026.2.0+** a name may be another App's public event as `<slot>.<event>` (see `app-interfaces.md`) |
 
 **The block declares relays and nothing else.** It is not access control, and it does not create a channel: a name that appears nowhere is already subscribable, so a channel with nothing to relay needs no entry. Do not list channels here "for documentation" — an entry without `on` (a bare `orders:` key, description only, or an empty list) fails the deploy with `400 Invalid channels: block in informer.yaml: channels.orders: "on" is required — list the events to relay into the channel; a channel with nothing to relay needs no declaration`.
 

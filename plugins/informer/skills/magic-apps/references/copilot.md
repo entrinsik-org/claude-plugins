@@ -1,10 +1,10 @@
 # Embedded copilots
 
-> **Load this reference when:** building a copilot or chat into the App; any `_chat` / `_completion` / `_object` call; wiring `useChat` / `DefaultChatTransport`; client tools and tool approvals; calling a model from a `server/` route; moving an App off `__INFORMER__.openChat()` / `showCopilot()` / `registerTool()`.
+> **Load this reference when:** building a copilot or chat into the App; any `_chat` / `_completion` / `_object` call; wiring `useChat` / `DefaultChatTransport`; client tools and tool approvals; an attached App's tool that asks the person a question (`elicitation`, `_answer`); calling a model from a `server/` route; moving an App off `__INFORMER__.openChat()` / `showCopilot()` / `registerTool()`.
 >
-> **Not in this file:** event-driven agents that run without a user (`agents.md`); writing the `mcp/` tools a copilot attaches with `appIds` (`mcp.md`); live updates between tabs (`channels.md`); the handler bag and `config` exports (`server-routes.md`).
+> **Not in this file:** event-driven agents that run without a user (`agents.md`); writing the `mcp/` tools a copilot attaches with `appIds`, including tools that ask (`mcp.md`); the skills attached Apps bring (`skills.md`); live updates between tabs (`channels.md`); the handler bag and `config` exports (`server-routes.md`).
 >
-> **Availability:** the core pattern works on every 2026.1.x server: `POST /api/models/{model}/_chat`, its automatic grant to every App, and `system` + `dynamicSystem` all shipped in **2026.1.0**. Attaching other Apps' `mcp/` tools with `appIds` (and the tool-approval flow they bring) needs **2026.1.4+**. Below that the `_chat` validator strips unknown keys, so `appIds` is dropped silently and its tools never appear. Detect it with `window.__INFORMER__.platform` (absent below 2026.1.4), and fall back to a client tool that calls one of your own routes, which reaches the other App through a `target: app` dependency slot. Recall over past chats and multi-tab sync ([Persisting the conversation](#persisting-the-conversation)) lean on 2026.1.4 features and carry their own tags. **Legacy:** `__INFORMER__.openChat()`, `showCopilot()` and `registerTool()` still drive Informer GO's docked copilot sidebar through 2026.2.0. Don't add new uses; replace them with the embedded pattern ([Moving off the GO sidebar calls](#moving-off-the-go-sidebar-calls)).
+> **Availability:** the core pattern works on every 2026.1.x server: `POST /api/models/{model}/_chat`, its automatic grant to every App, and `system` + `dynamicSystem` all shipped in **2026.1.0**. Attaching other Apps' `mcp/` tools with `appIds` (and the tool-approval flow they bring) needs **2026.1.4+**. Below that the `_chat` validator strips unknown keys, so `appIds` is dropped silently and its tools never appear. Detect it with `window.__INFORMER__.platform` (absent below 2026.1.4), and fall back to a client tool that calls one of your own routes, which reaches the other App through a `target: app` dependency slot. Recall over past chats and multi-tab sync ([Persisting the conversation](#persisting-the-conversation)) lean on 2026.1.4 features and carry their own tags. **2026.2.0+** (I5-13536): attached Apps' skills arrive as `getInstructions` topics, and `elicitation` on `_chat` plus `POST /api/apps/{id}/tools/{name}/_answer` let an attached tool ask the person mid-call ([Tools that ask the person](#tools-that-ask-the-person)); older servers strip `elicitation`, so such a tool fails there as it does for a page that omits it. **Legacy:** `__INFORMER__.openChat()`, `showCopilot()` and `registerTool()` still drive Informer GO's docked copilot sidebar through 2026.2.0. Don't add new uses; replace them with the embedded pattern ([Moving off the GO sidebar calls](#moving-off-the-go-sidebar-calls)).
 
 An embedded copilot is a chat the App builds into its own UI and streams from Informer's model endpoint. It looks like the rest of the App, sees exactly what the user is looking at, acts through the App's own routes, and works wherever the App runs: a browser tab, the App's own origin, an installed PWA, or inside Informer GO. Nothing about it depends on a host page beside the App.
 
@@ -114,7 +114,8 @@ A vanilla (no-build) App has no `useChat`. Read the stream directly and run the 
 | `tools` | `object` | Client tools, **an object keyed by tool name**, each `{ description, inputSchema }` (JSON Schema). The server does not run these: the call streams to the page. The OpenAI array shape is rejected with a 400. |
 | `functions` | `string[]` | Extra built-in server functions, e.g. `datasetSearch`, `datasetLookupAndSearch`, `datasourceSqlTables`, `datasourceSqlColumns`. The server runs them. Six are always on without listing them ([Server tools](#server-tools)). |
 | `toolkitIds` | `string[]` | Toolkits whose tools the server runs. |
-| `appIds` | `string[]` | **2026.1.4+.** Apps (uuid or `owner:slug`) whose `mcp/` tools the server runs as the user; unreadable ids add nothing. These tools can require approval ([Approvals](#approvals)). |
+| `appIds` | `string[]` | **2026.1.4+.** Apps (uuid or `owner:slug`) whose `mcp/` tools the server runs as the user; unreadable ids add nothing. These tools can require approval ([Approvals](#approvals)). **2026.2.0+:** the Apps' [skills](skills.md) join too, as `getInstructions` topics named `<ownerId:slug>/<skill>`, limited to the ones the user's roles allow. |
+| `elicitation` | `object` | **2026.2.0+.** The questions this page can show when an attached App's tool [asks one](#tools-that-ask-the-person): `{ form: {} }`, `{ url: {} }`, or both; `{}` means forms only. Omitted, a tool that asks fails with an error naming its question. |
 | `webSearch` | `boolean` | Let the model search the web. |
 | `outputSize` | `string` | `small` / `medium` (default) / `large`. Caps reply length. |
 | `maxSteps` | `number` | Server-side tool rounds per request (default 20). With client tools the loop runs in the browser instead, through `sendAutomaticallyWhen`. |
@@ -210,6 +211,71 @@ chat.addToolApprovalResponse({ id: part.approval.id, approved: false, reason: 'T
 ```
 
 `lastAssistantMessageIsCompleteWithApprovalResponses` then sends the next request, which is why it sits in `sendAutomaticallyWhen`. On the card, show the intent first (`input.aiProgressMessage`), then the arguments as labelled values, with the raw call behind a Details toggle. If the App keeps standing answers ("always allow"), apply them in an effect the moment a request appears, and paint an auto-approved card as running from its first frame so no prompt flashes.
+
+### Tools that ask the person
+
+**2026.2.0+.** An attached App's `mcp/` tool can stop mid-call to ask the person for something (`ask()` / `askUrl()`, `mcp.md`). Send `elicitation` on every `_chat` request to say the page can show such questions; without it the tool fails with an error naming the question. With it, the tool's output **is** the question and the server ends the turn at that step (only a question from that tool's own call ends it; output of the same shape from anything else is plain output).
+
+**Only the person is asked.** The server honors `elicitation` only when the page's viewer is signed in as themselves. A page reached through a **share link** acts as the link's creator, and a `_chat` from the App's **server code** or an **App API key** acts for the person without them: for those, the tool fails just as if `elicitation` were missing. Give such a tool its values in `args` instead.
+
+```ts
+// tool part, state 'output-available'
+output: {
+    inputRequired: {
+        inputRequests: { 'ask-1': { method: 'elicitation/create', params: { mode: 'form', message, requestedSchema } } },
+        requestState                       // signed; good for 15 minutes
+    },
+    app, tool,                             // the App id and mcp/ tool name to answer
+    note                                   // tells the model the tool is waiting on the person
+}
+// a URL question has params: { mode: 'url', message, url }
+```
+
+Show the question on the tool card (a form built from `requestedSchema`, or the page to open), then post the answer to that App's `_answer` route and put its `output` **in place of the question**: either the next question, in the same shape, or the finished call, `{ result, asked, note }`, which tells the model the result came from the person's answers. Continue the turn only once no question is waiting:
+
+```ts
+const waitingOnPerson = ({ messages }) =>
+    messages.at(-1)?.role === 'assistant' && messages.at(-1).parts.some(p => p.output?.inputRequired);
+
+// in useChat({ ... }): never continue while a question is on screen
+sendAutomaticallyWhen: (o) => {
+    if (waitingOnPerson(o) || autoSends.current >= MAX_AUTO_SENDS) return false;
+    // ...as above
+},
+
+async function answerQuestion(part, answer) {   // answer: { action: 'accept', content } | { action: 'accept' } | { action: 'decline' | 'cancel' }
+    const { app, tool, inputRequired } = part.output;
+    const res = await fetch(`/api/apps/${app}/tools/${encodeURIComponent(tool)}/_answer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        // args: the part's input exactly as the chat called the tool, aiProgressMessage included
+        body: JSON.stringify({ args: part.input, requestState: inputRequired.requestState, answer })
+    });
+    const body = await res.json().catch(() => ({}));
+    const output = res.ok ? (body.output ?? { error: body.error }) : { error: body.message || `Answer failed (${res.status})` };
+    chat.setMessages(msgs => msgs.map(m => ({
+        ...m,
+        parts: m.parts.map(p => (p.toolCallId === part.toolCallId ? { ...p, output } : p))
+    })));
+    if (!output.inputRequired) { autoSends.current = 0; chat.sendMessage(); }   // no message: continue with the current ones
+}
+```
+
+- **The page needs an `access.apis` entry** for the route: only `_chat`, `_completion` and `_object` are granted automatically. It runs as the viewing user by default, which it must: the `requestState` is bound to the person who was asked.
+
+  ```yaml
+  access:
+    apis:
+      - POST /api/apps/*/tools/*/_answer
+  ```
+- **Send `args` unchanged.** The state is bound to the person, App, tool, the call's arguments and the channel the question came through (a question asked on this App's page is answered from this App's page), and the chat's arguments include the `aiProgressMessage` the server adds to every tool. Anything else answers `400` *The requestState belongs to another tool call*; an expired or altered state answers `400` *Invalid or expired requestState*, and the fix is to call the tool again. `404` means the App isn't shared with the user or the tool isn't one of its `mcp/` tools.
+- **Each state answers once.** Send it a second time (a double click, a retry after a lost response) and it answers `409` *This question was already answered: answer the question it led to, or call the tool again.* Disable the form once it is sent; if the response never came, call the tool again rather than resend.
+- **Answer from the page, as the viewer.** An answer sent by the App's server code or an App API key answers `403` *Only the person can answer a tool's question; an App cannot answer for them*.
+- **The answer carries the call's approval.** A tool that needed approval was approved before it asked; answering does not ask again.
+- **A tool that fails after the answer** comes back as `{ error }`, which goes in place of the question like any other output.
+- **An answer that doesn't fit the form** (a missing required field, a wrong type, a choice the form doesn't offer, a string not in its `format`) comes back as the same question again, with a new `requestState`.
+- **The answered runs may ask only what the first request declared.** A page that sent `{ form: {} }` gets an error, not a URL question, later in the same call.
+- **The question is not the end of the conversation.** A reload mid-question restores a part whose `output` still holds `inputRequired`: show the question again, or, past 15 minutes, a card saying it expired, and let the user ask again.
 
 ## Rendering the reply
 
