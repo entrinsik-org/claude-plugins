@@ -2,7 +2,7 @@
 
 > **Load this reference when:** writing or modernizing `informer.yaml` — declaring `dependencies:` slot fields (`target`, `runAs`, `options`, `defaultBinding`), wiring row-level security via `$user.*` variables, migrating a legacy `access:` block to typed slots, deciding when `access.apis:` / `access.libraries:` still apply, or binding SQL parameters in a datasource slot's `query()` (`$name`, `params`, `inputs`, `language`, never interpolating request input); declaring `keys:` or `embedding:`; an App-owned Integration with `authType: clientCredentials`, `clientAssertion` or `$env.KEY` addresses; who may set `env:` values (`app:manage`).
 >
-> **Not in this file:** how handler code calls the other slots (`context.<slot>.method()`) — see SKILL.md "Accessing Your Dependencies". Widget declarations (`widgets:` block) — see `widgets.md`. Agent declarations (`agents:` / `events:` blocks) — see `agents.md`. Custom role definitions (`roles:` block) — see SKILL.md "App Roles". The `channels:` relay block's shape is below; its runtime semantics (`broadcast()`, `channels/` handlers, the page API) — see `channels.md`. The `notifications:` opt-in declaration's shape is below; `notify()` and the page API — see `server-routes.md`. `target: interface`, `implements:`, public events and `automations:` started by `on` have their shapes below; the model and every rule — see `app-interfaces.md`. `keys:` and `embedding:` have their shapes below; `jwt`, the published key set, allowed sites, outside sign-ins and `config.crossSite` — see `app-standards.md`.
+> **Not in this file:** how handler code calls the other slots (`context.<slot>.method()`) — see SKILL.md "Accessing Your Dependencies". Widget declarations (`widgets:` block) — see `widgets.md`. Agent declarations (`agents:` / `events:` blocks) — see `agents.md`. Custom role definitions (`roles:` block) — see SKILL.md "App Roles". The `channels:` relay block's shape is below; its runtime semantics (`broadcast()`, `channels/` handlers, the page API) — see `channels.md`. The `notifications:` opt-in declaration's shape is below; `notify()` and the page API — see `server-routes.md`. `target: interface`, `implements:`, public events and `automations:` started by `on` have their shapes below; the model and every rule — see `app-interfaces.md`. `automations:` with `runAs: user` has its shape below; asking each person and every rule — see `person-automations.md`. `keys:` and `embedding:` have their shapes below; `jwt`, the published key set, allowed sites, outside sign-ins and `config.crossSite` — see `app-standards.md`.
 >
 > **Availability:** `informer.yaml` ships in every App release (2026.1.0+), so there is nothing to detect for the file itself. Later additions carry their floor in their own section: `altBaseUris` on the Integration record **2026.1.1+**, SQL parameter binding **2026.1.3+** (`inputs`) and **2026.1.4+** (`params` alone), `requires:` and `channels:` **2026.1.4+**, the dataset row-filter rules (any-of matching, Default Value, fail-closed) **2026.1.5+**, and `notifications:`, `share:`, row filters on every search path, `target: interface`, `implements:` and public events, `keys:`, `embedding:`, `clientCredentials` / `clientAssertion` / `$env` Integration addresses, and `env:` values needing `app:manage` **2026.2.0+**. Below a floor, follow that section's fallback.
 
@@ -111,11 +111,17 @@ automations:
   ticket-filed:
     on: tickets.created            # an event starts the route (beside or instead of interval)
     route: /_server/tickets/heard
+  brief:
+    description: Writes your morning brief from yesterday's activity   # what each person reads when asked
+    route: /_server/brief
+    interval: "30 6 * * 1-5"      # the schedule each person is offered
+    runAs: user                    # acts as each person who allows it; default owner
 ```
 
 - A `target: interface` slot stores no binding: `defaultBinding` is rejected, and it reaches nothing until a superuser picks the tenant's default in Settings > Default apps, even with one implementer installed.
 - A public event's name has no dot and is at most 64 characters. One bad declaration in `events:` (a dotted public name, a `public` that isn't a boolean, shorthand such as `status_changed: public`) voids the whole block, webhooks included. Below 2026.2.0 `public:` is stored and ignored: the event stays inside its App.
 - Below 2026.2.0, `target: interface` fails the deploy, `implements:` is ignored, and an `automations:` entry with `on` and no `interval` is skipped.
+- `runAs: user` (2026.2.0+) needs `route` and `interval`, takes no `on`, and fires no more often than every 15 minutes; the page asks each person with `__INFORMER__.automations.request(name)`. Below 2026.2.0 `runAs` is ignored and the entry fires as the owner. Every rule — see `person-automations.md`.
 
 ## Migrating an old `access:` app to `dependencies:`
 
