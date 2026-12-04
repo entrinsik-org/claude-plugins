@@ -1,6 +1,6 @@
 # Agents (Event-Driven AI Automation)
 
-> **Load this reference when:** declaring agents in `informer.yaml`, writing tool files under `tools/`, emitting events from server routes or other agent tools (agent chaining), scheduling agents via cron, working with the agent REST API, or the `loadSkill` tool an agent gets when the App has skills.
+> **Load this reference when:** declaring agents in `informer.yaml`, writing tool files under `tools/`, emitting events from server routes or other agent tools (agent chaining), scheduling agents via cron, deciding what an agent can see (who it acts as, `run.user`), working with the agent REST API, or the `loadSkill` tool an agent gets when the App has skills.
 >
 > **Not in this file:** an interactive copilot the user chats with inside the App — see `copilot.md`. Server route handlers (which often emit events) — see `server-routes.md`. The sandbox helpers (`query`, `fetch`, `emit`, `notify`, `email`, `log`) are documented in detail in `server-routes.md`; agent tools use the same sandbox. Live frames to open pages (`broadcast()`, and relaying `emit()`-ed events to a channel via the `channels:` block) — see `channels.md`. Public events between Apps, and routes that events start (`automations:` with `on`) — see `app-interfaces.md`.
 
@@ -123,7 +123,7 @@ export async function handler({ args, query, fetch, emit, notify, email, crypto,
 | Property | Type | Description |
 |----------|------|-------------|
 | `args` | `object` | The AI-supplied tool input (validated against `schema`) |
-| `run` | `object` | Agent-run metadata: `{ appId, agentId, runId, trigger }`. `run.trigger` is the **full triggering event** — read `run.trigger.event` (the name) and `run.trigger.payload` (the data), not `run.trigger` alone |
+| `run` | `object` | Agent-run metadata: `{ appId, agentId, runId, trigger, user }`. `run.trigger` is the **full triggering event** — read `run.trigger.event` (the name) and `run.trigger.payload` (the data), not `run.trigger` alone. `run.user` is `{ username, displayName }` of whoever the run [acts as](#who-an-agent-acts-as) (**2026.2.0+**; `undefined` below it, so read `run?.user`; `displayName` can be `null`) |
 | `context` | `object` | Typed bound dependencies — `context.<slot>.<method>(...)` (see `informer-yaml.md`) |
 | `query` | `async (sql, params?) => rows` | Execute SQL against the app's workspace |
 | `fetch` | `async (path, options?) => { status, body }` | Make authenticated API calls (subject to whitelist) |
@@ -320,6 +320,31 @@ agents:
 
 The event arrives only when the slot reaches the publisher and the listening App's owner can read it; drafts get none. It can arrive twice (retries), so tools must be safe to repeat; payloads carry identifiers, so read details through the slot. What the run emits counts toward a 3-App chain limit, so writing back to the publisher can't loop. For plain code instead of a model, an `automations:` entry with `on:` calls a route on the event, before the agents listening for it. Every rule, marking your own events public, and interface event names: `app-interfaces.md`.
 
+## Who an Agent Acts As
+
+**2026.2.0+** (I5-13572; below it every event-started agent acts as the tenant's `admin` and `run.user` is `undefined`. There is no capability flag: a tool detects it with `run?.user`). Each run acts as one identity. Its tools' `fetch()`, the dependency slots that act as the user, its toolkits and its data access reach what that identity may reach, and nothing more:
+
+| How the run started | It acts as |
+|---|---|
+| An event raised by a person's request: a page of the App, a server route they called, an App API key, another App's `request()`, a CLI command, an `mcp/` tool they called, a message a channel's handlers answer | That person |
+| An event raised by an automation a person approved to act as them (`runAs: user`) | That person |
+| An event raised by a webhook, an anonymous visitor, an App account, the owner's own automation, a channel actor (`config.actor`, even while it answers someone's message), a data load or an embedding | The App's owner |
+| An event raised by a route an event started (`automations:` with `on`), even when a person raised the event that started it | The App's owner |
+| A copy of another App's public event | The owner of the App that received the copy |
+| An event the run's own tools `emit()`, and its `onFailure` event | Whoever the run acted as |
+| A `cron` schedule | The App's owner |
+| `POST /api/apps/{id}/agents/{agentId}/_trigger` | Whoever called it (they need edit rights on the App) |
+
+- **Team-owned Apps:** the owner is an enabled member of the team at Publisher or above, the highest-ranked first. A `cron` schedule takes an Admin of the team who holds the permission to author the App's type.
+- **A person drops out of the chain at an `on:` route.** Routes that events start (`automations:` with `on`, `app-interfaces.md`) are called before the agents, always as the App's owner, and what they `emit()` records no person. So a person's event → `on:` route → `emit()` → agent ends with the agent acting as the **owner**, while agents listening for the original event still act as the person. To keep a chain personal, have the agent listen for the person's own event, or emit the next one from the route they called or from an agent's tool, not from an `on:` route.
+- **App API keys and outside applications' sign-ins** act as the person who made them. What narrows them (the App roles they carry, public routes only) limits their own requests, not the agents their events start: those act as the person, with the App roles they hold when the agent starts.
+- **`run.user`** is `{ username, displayName }` of whoever the run acts as (`displayName` can be `null`). When a person raised the event, `notify(run.user.username, ...)` reaches them. On an owner run it is the owner, and for a team-owned App the team member Informer picked, so it isn't always "the person who asked". Below 2026.2.0 it is `undefined`, and `run.user.username` throws: read `run?.user`. Notifications and emails from an agent come from the App, as they do from a server route.
+- **When that person can no longer act**, no agent acts in their place, not as the owner and not as an administrator. If they are disabled or deleted, or can no longer open the App, each matching agent gets a failed run that says why, its `onFailure` event fires (carrying the same person, so agents listening for it are refused the same way), the App's log records an error, and the event is marked handled rather than retried. The event's `on:` routes are not agents: they are still called, as the owner.
+- **The owner can be refused too.** For an event no person raised, an owner Informer can't resolve (a team with no enabled member at Publisher or above, an owner who is deleted or disabled) gets the same treatment: a failed run reading "Not run: the App's owner has no usable identity: …", the `onFailure` event, an error in the App's log, and no retry. A `cron` schedule in that state is stopped until the owner is fixed and the App is redeployed.
+- **AI access:** an agent that an event or a `cron` schedule starts still works when the person it acts as has no AI access of their own. Its model calls, and model calls its tools make inside the run such as `embed()`, count against the agent's own limit, though a model tier the agent names must be one the person may use. Requests the tools make through `fetch()` are the person's own, so a model route they call needs the person's AI access. A run started through `_trigger` gets no such pass: the caller needs AI access of their own.
+
+So write tools for the person, not for an administrator: the same Dataset read can return fewer rows, or none, depending on who raised the event. That holds for Datasets, Queries and Datasources reached through `fetch()` or a slot. The bag's `query()` reads the App's own workspace and doesn't change with who the run acts as.
+
 ## Handling Failures
 
 A successful run advances the workflow by `emit()`-ing the next event from a tool. If a run **terminally fails**, nothing is emitted and the workflow stops — the failure is visible in the app's logs, but there's no forward transition.
@@ -396,7 +421,7 @@ agents:
 **How it works:**
 - At deploy time, the cron expression is validated and **desugared into an `app_automation` row** (named `<agentName>:cron`) with `nextRunAt` computed.
 - The dispatcher's `sweepAutomations()` loop queries `app_automation` for rows whose `nextRunAt` has passed (using `FOR UPDATE SKIP LOCKED` for cluster safety).
-- When fired, `server.inject`s a POST to the agent's `/_trigger` endpoint directly — **bypassing the `AppEvent` queue** that event-driven triggers go through. The agent receives `{ cron }` as the payload.
+- When fired, the sweep starts the run through an internal dispatch route, as the App's owner — **bypassing the `AppEvent` queue** that event-driven triggers go through. It doesn't go through `_trigger`, so it never takes a caller's identity. The agent receives `{ cron }` as the payload.
 - After execution, the automation row's `nextRunAt` is recomputed.
 - Only **active** agents with a valid cron expression keep their automation row scheduled.
 
@@ -408,20 +433,22 @@ Setting an agent's status to `stopped` via the API also stops its desugared cron
 
 Two trigger paths, one execution path:
 
-**Event-driven path** (`emit()` from a handler or `POST /_trigger` with `{ event, payload }`):
+**Event-driven path** (`emit()` from a handler):
 1. An `AppEvent` record is created with `status: 'pending'`
 2. The event dispatcher (real-time via Redis + periodic sweep fallback) picks it up
 3. All **active** agents whose `on` triggers include the event name are found
 
 **Cron path** (`cron: "..."` in `informer.yaml`):
 1. `sweepAutomations()` finds rows in `app_automation` where `nextRunAt <= NOW()`
-2. For each row, `server.inject` POSTs directly to `/_trigger` with `{ event: '_cron', payload: { cron } }`
+2. For each row, the sweep starts the agent through the internal dispatch route, as the App's owner, with `{ event: '_cron', payload: { cron } }`
 3. The `AppEvent` queue is bypassed entirely
+
+`POST /_trigger` with `{ event, payload }` is neither path: it starts one run of that agent directly, as the caller, and creates no `AppEvent`, so no other agent listening for the event hears it.
 
 **Then the execution loop runs (both paths converge here):**
 
 For each matching agent:
-- Creates an `AppAgentRun` record
+- Creates an `AppAgentRun` record, acting as the person who raised the event or the App's owner ([Who an Agent Acts As](#who-an-agent-acts-as))
 - Loads the AI model and tool bundles from `tools/`
 - Loads assistant instructions declared in the agent's `assistants` array and merges them into the system prompt
 - Loads toolkit tools declared in the agent's `toolkits` array (namespaced tool defs + system instructions)

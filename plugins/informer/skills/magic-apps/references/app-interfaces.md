@@ -220,7 +220,7 @@ automations:
     route: /_server/progress-heard   # /_server/ prefix, as for every automation route
 ```
 
-The route is called as the automation's owner, through the App's own API like a scheduled run, with the event as the body (in place of `payload:`, which only a scheduled call sends; `query:` and `headers:` are sent either way):
+The route is called as the App's owner (for a team-owned App, an enabled member of the team at Publisher or above), whoever raised the event, through the App's own API like a scheduled run, with the event as the body (in place of `payload:`, which only a scheduled call sends; `query:` and `headers:` are sent either way):
 
 ```json
 { "event": "courses.progress_changed", "payload": { "learner": "ada", "unit": "u1" }, "sourceAppId": "<emitting App's id, or null for the App's own event>" }
@@ -232,7 +232,8 @@ The route is called as the automation's owner, through the App's own API like a 
 - **Failures:** routes are called before agents listening for the same event, and a failing route doesn't hold the agents up. A 4xx other than 402, 408 or 429 is permanent (logged, not retried). One of those three, a 5xx or a call that gets no answer retries the event for that route alone, up to 5 attempts; a route that answered isn't called again. A `route` no `server/` route serves answers `404`, so each event for it is dropped after one attempt: fix the deploy warning rather than waiting for it to heal. Its answer can still be lost on the way back, so make it safe to repeat.
 - **Credit limits:** while the App's compute budget or the credit pool is spent, the routes wait with the event (35 days at most, then it is given up and logged).
 - An automation only events start has no `interval` and no `nextRunAt`, and never reads as `stopped` for want of one. A `stopped` automation isn't called for events either. Its row in the automations API carries the events as `triggers.on`.
-- What the route emits counts toward the same 3-step chain.
+- What the route emits counts toward the same 3-step chain, and records no person even when a person raised the event that started it, so the agents it starts act as the App's owner. Who an agent acts as — see `agents.md`.
+- A route whose owner can't be resolved (a team with no enabled member at Publisher or above, a deleted or disabled owner) isn't called and isn't retried; the refusal goes to the App's log.
 
 ## Implementing an interface
 
