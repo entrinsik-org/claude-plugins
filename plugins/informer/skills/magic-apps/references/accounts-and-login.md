@@ -1,6 +1,6 @@
 # App Accounts, Public Serving & Login (App API v2 origins)
 
-> **Load this reference when:** serving pages or routes to people who aren't signed in (`public: true`, `server/public/**`), giving the app its own sign-up/login (`accounts.issuers.local`, `/_auth/*`, password reset), OIDC sign-in (`/_auth/oidc/{name}`), "Sign in with Informer" (`/_auth/informer`), accepting other apps' users (`accounts.accept`), or reading the unified `request.user` / `request.roles`.
+> **Load this reference when:** people should sign in with their organization's identity provider (Entra, Okta, Google, any SSO the tenant has set up) on the app's own page, with no Informer screens (`accounts.tenant`, `/_auth/providers`, the app's Single sign-on section, Informer users vs app accounts); reading what the identity provider or SCIM says about a person (custom user fields: department, manager, location); serving pages or routes to people who aren't signed in (`public: true`, `server/public/**`), giving the app its own sign-up/login (`accounts.issuers.local`, `/_auth/*`, password reset), OIDC sign-in (`/_auth/oidc/{name}`), "Sign in with Informer" (`/_auth/informer`), accepting other apps' users (`accounts.accept`), or reading the unified `request.user` / `request.roles`.
 >
 > **Not in this file:** a sign-in that leaves the App and comes back (`accounts.beginSignIn` / `finishSignIn`), forms another site posts (`config.crossSite`), signing and checking tokens (`keys:`, `jwt`), another site showing the App in a frame (`embedding:`, Allowed sites), and the LTI 1.3 gateway example — see `app-standards.md`. Token-gated machine callbacks — see `webhooks.md`.
 >
@@ -18,15 +18,24 @@ serves anonymously and has none of the `/_auth` surface.
 ## The one-sentence model
 
 > Apps have **accounts**; accounts have **issuers** (`informer`, `local`,
-> `oidc:<name>`, `app:<callerId>`); sessions bind an account to the app's
-> origin as an HttpOnly cookie; role authority is per-issuer.
+> `oidc:<name>`, `realm:<id>`, `app:<callerId>`); sessions bind an account to
+> the app's origin as an HttpOnly cookie; role authority is per-issuer.
+
+**Pick the door first.** For an app the organization's own people use
+(employees, staff, students), connect the organization's identity provider
+in the app's **Single sign-on** section: it can sign people in as **Informer users**,
+so one sign-in opens every app shared with them, or as **app accounts** that
+belong to this app alone (see *Your organization's sign-in* below). Reach for
+`accounts.issuers.local` when the public signs up, and `oidc:<name>` only for a
+provider the tenant has not set up and the app's author registers a client
+with.
 
 Whatever the door, your handlers see the same thing:
 
 ```js
 request.user = {
     id,        // stable account uuid — key your data on this
-    issuer,    // 'informer' | 'local' | 'oidc:<name>' | 'app:<callerAppId>'
+    issuer,    // 'informer' | 'local' | 'oidc:<name>' | 'realm:<id>' | 'app:<callerAppId>'
     subject,   // identity at the issuer (username / email / oidc sub / caller account id)
     email, name, claims
 }
@@ -63,6 +72,191 @@ Being a real origin, a public app can also ship a web-app manifest, a
 service worker (offline), notifications, Web Share, localStorage — the
 normal web platform.
 
+## Your organization's sign-in — `accounts.tenant` and Single sign-on
+
+The app draws its own sign-in page; the organization's identity provider
+(any realm an identity admin has set up under Settings › Identity: Entra,
+Okta, Google, another OIDC or SAML provider) puts a button on it. People go
+from the app to the provider and straight back, and see no Informer screen
+unless Informer's own MFA applies to them or the sign-in fails (both are
+Informer's pages for an Informer-users connection). The manifest names no provider: the **app declares the slot, an
+admin connects the provider** in the app's **Single sign-on** section
+(Manage). Never hard-code a provider, and never tell
+someone this can only be set up at the tenant level.
+
+```yaml
+# informer.yaml
+public: true          # required for app accounts; advised for Informer users (signed-out visitors load the sign-in page)
+accounts:
+  tenant: {}          # "this app has a sign-in page an admin can connect providers to"
+roles:                # declare any role a route checks, and name the one new sign-ins should get
+  - id: learner
+    name: Learner
+```
+
+Without an `accounts` block the Single sign-on section explains that one is
+needed, and nothing can be connected (the API answers 400 "This app declares
+no accounts"). Without `public: true` an app-accounts connection is refused,
+and an Informer-users connection is allowed with a warning that signed-out
+visitors cannot load the page the buttons are on.
+
+### Informer users or app accounts
+
+Each connection an admin makes signs people in one of two ways. Ask the user
+which they want before building; it decides what the app can do.
+
+| | **Informer users** (the default) | **App accounts** |
+|---|---|---|
+| A first sign-in creates | an Informer user of the tenant, matched or created by the realm's own rules (allowed email domains, create on first sign-in) — counts as a user (a seat) | an account in this app only; no Informer user, no seat |
+| `request.user` | `issuer: 'informer'`, with `username` / `displayName` | `issuer: 'realm:<id>'`, no `username`; `subject` is the provider's `sub` (email is profile, never identity) |
+| Other apps and GO | one sign-in opens every app shared with them, and GO, with no second prompt (the Informer session is set too) | this app only |
+| Platform APIs (`access.apis`) | yes, as that user | never |
+| Roles | the connection's default role, granted as a share on the user (so Sharing shows it); more through Sharing and teams | the connection's default role on every request, plus grants in the App accounts tab |
+| What the user record carries | custom user fields from the provider and SCIM (next section), usable in `$user.*` bindings | nothing beyond the account |
+| Provider methods | any redirect method of the realm: OIDC or SAML | one OIDC method of the realm |
+| Setup at the provider | none: Informer's own registration is reused | an identity admin adds the realm's app accounts redirect URI once, then runs Test on the method's page |
+| Refused when | the realm has no OIDC or SAML method turned on, or is set for app accounts only | the app is not `public: true` or has no apps address yet; the method is SAML, turned off, or a legacy domain's; Informer MFA is on for the method; the realm only lets in people who already exist; the button stays hidden until the provider has been seen to accept the redirect URI |
+| Changing it | can switch to app accounts once, in place (the access the door gave ends); never back | changing the method means disconnecting and connecting again; accounts are never converted |
+
+**Informer users is the right choice for an organization's own people**:
+employees taking training, staff using several internal apps. The app gets a
+real user, every other app shared with them works after the one sign-in, and
+the provider's claims and SCIM fill the user's fields. App accounts suit an
+app with an audience of its own that should not become tenant users.
+
+How an Informer-users sign-in goes: the app's button
+(`/_auth/domain/{domainId}`) → the provider → Informer's own SSO callback,
+which matches or creates the user and sets the Informer session → the app's
+door grants the connection's default role as a share on the user (connecting
+a provider marks the app shared) → the app's origin gets its session and the
+page loads. Failures along the way land on Informer's sign-in page, not the
+app's.
+
+### Building the page
+
+1. **Who is signed in.** Add one public route and decide the page from it.
+   Never decide from a data route (the owner, opened from Informer, passes
+   every role check), from `/api/me` (Informer users only), or from
+   `window.__INFORMER__`.
+
+   ```javascript
+   // server/public/me.js: public, so a signed-out visitor gets { user: null } instead of a 401
+   export async function GET({ request }) {
+       const u = request.user;
+       if (!u) return { user: null, kind: 'anonymous', roles: [] };
+       const kind = u.username ? 'informer' : String(u.issuer || '').startsWith('realm:') ? 'org' : 'account';
+       return { user: { name: u.name || u.displayName || u.email, email: u.email }, kind, roles: request.roles };
+   }
+   ```
+
+   The page has three states: signed out (the sign-in buttons), signed in
+   with the role it needs (the app), and signed in without it ("Signed in as
+   X, no access yet. Ask an administrator for access", with a Sign out
+   button). Never show the sign-in buttons again in that last state: the
+   provider signs them straight back in and it looks like a loop.
+2. **The buttons.** `GET /_auth/providers` from the page's own JavaScript,
+   root-relative. Never proxy it through a `server/` route: a handler's
+   `fetch` reaches only Informer's API, so it would ask for
+   `/api/_auth/providers`, which does not exist. It answers
+   `{ providers: [...] }`. Organization providers are `kind: 'domain'`, with
+   `label` (the admin's wording), `start`, and a `brand` (`entra`, `okta`,
+   `google`, … for a logo) when there is one; a realm with several redirect
+   methods turned on gives one entry per method. The manifest's own issuers
+   appear as `kind: 'local'` / `kind: 'oidc'`. The list always ends with a
+   `kind: 'informer'` entry ("Sign in with Informer"); leave it out when
+   people should only ever see their organization's sign-in. There are no
+   `domain` entries until a connection can sign people in, so say so on the
+   page.
+
+   ```javascript
+   const res = await fetch('/_auth/providers').catch(() => null);
+   if (!res || !res.ok) {
+       container.textContent = 'Sign-in works when the app is opened at its own address, not in the preview.';
+   } else {
+       const { providers } = await res.json();
+       const doors = providers.filter(p => p.kind === 'domain');
+       container.innerHTML = doors.map(p => `<a class="provider-btn" href="${p.start}">${p.label}</a>`).join('');
+   }
+   ```
+
+   Link each button to its `start` exactly; append `&to=<path>` to land
+   somewhere other than `/`. Link the same way inside a frame (Informer's
+   app viewer, a portal); providers refuse to load in frames, so the
+   platform steps in. An Informer-users door shows the frame a "continue in
+   a new tab" link, and the sign-in finishes in that tab. An app-accounts
+   door signs the frame itself in through a popup. Never add
+   `target="_blank"` yourself. Sign-in works only at the app's own address,
+   not in the builder preview.
+3. **Signing out** is `POST /_auth/logout` (a link or GET is a 404), then a
+   navigation of your own. It ends the app's session only: the person stays
+   signed in at their provider, and an Informer user stays signed in to
+   Informer, so the next "Sign in" may finish without a prompt. Never send a
+   signed-out visitor to the provider automatically. A 503 (app accounts)
+   means the sign-in could not be ended on the server, though the cookie is
+   still cleared; say so and offer to try again.
+4. **Failures** of an app-accounts connection land on `/?auth_error=<code>`:
+   `realm_denied`, `realm_refused`, `realm_unavailable`, `realm_rate_limited`,
+   `realm_state_invalid`, `account_disabled` (manifest `oidc:<name>` issuers
+   send `oidc_*` codes). Read it on load, show a plain message with a way to
+   try again, and clear it with `history.replaceState`.
+5. **The admin connects the provider** — you cannot, so tell the user, after
+   the app is deployed (the section reads the saved app): the app's
+   **Single sign-on** section in Manage → Connect provider → the realm → Informer users or App
+   accounts → button label → default role. Then open the app in a private
+   window to see what people will see.
+6. **Checking the setup (read-only):** `GET /api/apps/{id}/domains` (the
+   saved app's id, not a draft's) lists each connection's `domainId`,
+   `label`, `defaultRole` and `accountMode`; an app-accounts connection also
+   carries `appRedirect.confirmed` and, when it cannot sign anyone in,
+   `unavailable.message` (repeat it to the user word for word); `GET /api/domains-bindable` lists the realms that can be
+   connected.
+
+## What the organization says about people — custom user fields
+
+Department, manager, location, job title, hire date: an identity admin
+keeps these on the Informer user as **custom user fields**, and the
+organization's systems fill them, so an app never asks people for them or
+syncs its own copy from an HR system.
+
+- **Defining a field:** the User Fields page in administration
+  (`/api/user-fields`), by name (`department`, `managerUsername`, …). Values
+  are stored as lists: SCIM writes strings, and a claim or directory
+  attribute keeps its own type. Define every field an app binds: a value
+  under a name nobody defined is kept on the user but binds nothing.
+- **At sign-in:** a realm's sign-in method maps claims to fields in its
+  attribute mapping (`userFields.<name>` ← a claim), applied when the person
+  signs in.
+- **Before anyone signs in:** a realm's connected directory maps
+  directory attributes to fields the same way, and **SCIM** provisioning
+  writes the enterprise extension's attributes
+  (`urn:ietf:params:scim:schemas:extension:enterprise:2.0:User`:
+  `department`, `employeeNumber`, `costCenter`, `division`, …) and any
+  `urn:informer:params:scim:schemas:User` attribute to the field of the same
+  name. Objects and lists are skipped, so SCIM sets one value per field, and
+  the enterprise extension's `manager` (an object) never lands. Send the manager as a plain string attribute
+  under the Informer schema (for example `managerUsername`) instead.
+  Provisioning means a new hire's user and fields exist before their first
+  sign-in.
+
+**Using them in an app:** `$user.<field>` or `$user.custom.<field>` binds the
+**viewer's** values: in a Dataset slot's row filter (any-of on a multi-value
+field, and no rows when the viewer has no value — see `informer-yaml.md`) and
+in the row rules of the app's own Datasource (`data-security.md`). With each
+row carrying the learner's manager, a manager's view is one rule: rows whose
+manager column holds `$user.username`. An admin's default applies when the
+person's value is blank. Only Informer users carry fields; app accounts and
+visitors bind nothing.
+
+**Reading other people's fields** is narrower. A user record carries
+`userFields` only for the person themself and for a reader who may read every
+user (a superuser, or `viewAllUsers` / `userManage`), and `/api/users-list`
+leaves them out for everyone. Informer raises no event when a user is
+created or their fields change: `informer.access.changed` covers access only
+(enabled, superuser, permissions, team memberships, shares), and only for
+apps a superuser owns. An app that acts on everyone's fields (assign training to
+every new hire in Sales) reads each user's record as an owner allowed to read
+every user, on a schedule, and treats the fields as current as its last read.
+
 ## Local accounts — the app's own sign-up/login
 
 ```yaml
@@ -96,7 +290,14 @@ sliding renewal — never store tokens in JS.
 **Session probe pattern**: call any ordinary route (e.g. a `server/me.js`
 returning `request.user`) — 401 means signed out.
 
-## OIDC — sign in with the customer's IdP
+## OIDC — an IdP the app's author registers with
+
+For a provider the tenant has **not** set up, with a client the app's author
+registers: the public signing in with a provider of the author's choosing.
+These are app accounts (`issuer: 'oidc:<name>'`), never Informer users. When
+the provider is the organization's own, use Single sign-on instead (above):
+no per-app registration, no secret in the app, and the people can be
+Informer users.
 
 ```yaml
 accounts:
@@ -150,14 +351,23 @@ ordinary share row on the account's principal). Gate a route with:
 export const config = { roles: ['vip'] };   // platform 403s before dispatch
 ```
 
+An app-accounts connection's default role stands in for the issuer's, read
+live, so changing it in Single sign-on changes everyone's access.
+
 Informer viewers' roles come from Sharing (shares/teams), so the Users tab
-refuses edits on `informer`-issuer rows — manage those under Sharing.
+refuses edits on `informer`-issuer rows — manage those under Sharing. An
+Informer-users connection's default role is one of those shares, made when
+a person signs in through it; disconnecting the provider withdraws it and
+leaves every other grant.
 
 ## Hard limits to design around
 
-- Account (`local`/`oidc`/`app:*`) sessions can NEVER call `access.apis`
-  platform APIs — there is no Informer user to proxy as. Your own routes
-  (running owner-backed) are their entire API surface.
+- Account (`local`/`oidc:*`/`realm:*`/`app:*`) sessions can NEVER call
+  `access.apis` platform APIs — there is no Informer user to proxy as. Your
+  own routes (running owner-backed) are their entire API surface. People who
+  come through an organization's provider connected for **Informer users**
+  are not account sessions: they arrive as `informer`, and platform APIs work
+  as them.
 - `/_auth` and public serving are origin-mode only.
 - POSTs to `/_auth/*` are CSRF-gated by the Origin header — same-origin
   `fetch` from your own pages passes automatically; naked server-to-server
