@@ -398,22 +398,29 @@ contributes:
 
 - `version`: required, `1`. Anything else fails the deploy.
 - `id`: required, letters, digits, `-` and `_`, at most 100, once per list.
-  **Keep it across versions**: an accepted entry stays accepted while its `id`
-  does.
-- `label`: required, 1 to 200 characters, shown until a superuser renames it.
+  **Keep it across versions**: a deploy matches an entry by its `id`, so a new
+  `label` keeps it accepted.
+- `label`: required, 1 to 200 characters. Accepting the entry keeps the label
+  it has then; a later version's label waits in Settings › Menus, unless the
+  superuser set the entry to follow the app's name.
 - `path`: required, the App's page from its root, with any query (`/keys`,
-  `/runs?status=open`). No host, `#`, space, or `.`/`..` segment.
+  `/runs?status=open`). No host, `#`, `\`, space, or `.`/`..` segment (raw or
+  `%2e`).
 - `roles`: optional, this App's roles from `roles:`; the entry shows only to
   people holding one. An accepted entry shows to everyone who can open the
   App otherwise.
 - **Redeploys:** a new `label` keeps the entry's state and the superuser's
   name for it; a new `path` or `roles` puts it back to waiting; a dropped
   entry is removed. A draft proposes nothing.
-- **Deploy errors:** a malformed block fails with `400`, naming the key
-  (`informer.yaml contributes.user[0].id must be letters, digits, - and _,
-  such as my-keys`). Undefined `roles` are named under `partialFailures`.
+- **Deploy errors:** a malformed block, or a list other than `user` and
+  `pages`, fails with `400`, naming the key (`informer.yaml
+  contributes.user[0].id must be letters, digits, - and _, such as my-keys`).
+  Undefined `roles` are named under `partialFailures`.
 - Servers below 2026.2.0 ignore the key. `GET /api/app-contributions` answers
-  the accepted entries the caller sees (`{ user, pages }`).
+  the accepted entries the caller sees (`{ user, pages }`). Accepting goes
+  through `PUT /api/app-entries/{id}` or `POST /api/app-entries/_accept`
+  (superuser); send the `proposal` you read, and a deploy that changed the
+  entry since answers `409` instead of accepting what nobody saw.
 
 **Deep pages.** Informer GO opens an App at `/apps/{id}`, and the rest of the
 address names the App's page: `/apps/admin:acme/keys/7?sort=age` opens
@@ -422,9 +429,14 @@ the frame reports each History API change, and GO writes it into its address
 in place, so a reload, a copied link and Back land where the person was. Code
 needs nothing for this beyond routing with the History API and taking the
 router's base from `<base href>` (SKILL.md → "HTML5 Client-Side Routing"); in
-path mode GO opens the page under `/api/apps/{id}/view/-/`. A hash router's
-pages aren't reported. GO keeps `panel`, `tab`, `prompt` and `at` for itself:
-a page whose query uses one is named in `?at=` instead.
+path mode GO opens the page under `/api/apps/{id}/view/-/`, and Informer's
+runtime moves the frame's address onto the `<base href>` (which names the App
+by its natural id) before the App's code runs. A hash router's pages aren't
+reported. While a panel is open beside the App (`?panel=`), GO's address waits;
+when GO's address moves to another page of the App, the frame opens there. GO
+keeps `panel`, `tab`, `prompt` and `at` for itself: a page whose query uses one
+is named in `?at=` instead. The App's path and query show in GO's address, its
+history and copied links, so keep secrets out of a page's query.
 
 ## `share:` (row and column security for the app's database; Informer 2026.2.0+)
 
