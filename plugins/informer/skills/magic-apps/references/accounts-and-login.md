@@ -249,13 +249,17 @@ visitors bind nothing.
 
 **Reading other people's fields** is narrower. A user record carries
 `userFields` only for the person themself and for a reader who may read every
-user (a superuser, or `viewAllUsers` / `userManage`), and `/api/users-list`
-leaves them out for everyone. Informer raises no event when a user is
+user (a superuser, or `viewAllUsers` / `userManage`). For such a reader,
+`GET /api/users` pages through everyone with their fields (`limit`, `start`,
+`q` on names and email; there is no filter on a field's value), and
+`GET /api/users/{username}` reads one. `/api/users-list` leaves fields out
+for everyone. Informer raises no event when a user is
 created or their fields change: `informer.access.changed` covers access only
 (enabled, superuser, permissions, team memberships, shares), and only for
 apps a superuser owns. An app that acts on everyone's fields (assign training to
-every new hire in Sales) reads each user's record as an owner allowed to read
-every user, on a schedule, and treats the fields as current as its last read.
+every new hire in Sales) lists `GET /api/users` in `access.apis`, reads it
+as an owner allowed to read every user, on a schedule, and treats the fields
+as current as its last read.
 
 ## Local accounts — the app's own sign-up/login
 
