@@ -1,10 +1,10 @@
 # Server-Side Routes
 
-> **Load this reference when:** writing handler files under `server/`, working with the V8 sandbox helpers (`query`, `transaction`, `fetch` and its base64 envelope for binary responses, `respond`, `notify`, `email`, `log`, `crypto`, `jwt`, `accounts`, the base64/markdown/extractText globals), reading `request` (including `request.app` for the App's own addresses), configuring per-handler `timeout`, `roles` or `crossSite`, wiring frontend calls to `/api/...`, or sending push notifications and helping users opt in (`notify()`, `notifications:` in `informer.yaml`, `window.__INFORMER__.notifications`, an app service worker's `importScripts('/_app/push-sw.js')`).
+> **Load this reference when:** writing handler files under `server/`, working with the V8 sandbox helpers (`query`, `transaction`, `fetch` and its base64 envelope for binary responses, `respond`, `notify`, `email`, `log`, `crypto`, `jwt`, `accounts`, the base64/markdown/extractText globals), reading `request` (including `request.app` for the App's own addresses), configuring per-handler `timeout`, `roles` or `crossSite`, offering a route as an action in Informer's own menus on Datasets, Reports, Jobs and other items (`config.action`, `export const form`), wiring frontend calls to `/api/...`, or sending push notifications and helping users opt in (`notify()`, `notifications:` in `informer.yaml`, `window.__INFORMER__.notifications`, an app service worker's `importScripts('/_app/push-sw.js')`).
 >
 > **Not in this file:** public token-gated webhook endpoints — see `webhooks.md`. Agent tool handlers — see `agents.md` (they share the same sandbox, so this file is the authoritative sandbox reference). Live broadcast to open pages (`broadcast()`, `channels/` handlers, the page-side `channel()` API) — see `channels.md`. The typed dep proxy (`context.<slot>.<method>()`) — see SKILL.md "Accessing Your Dependencies". Commands people run from a terminal (`cli/`, `reply()`, `follow()`, `client`) — see `cli.md`. Caching `GET` responses with `config.cache` (`ETag` / `304`, `ttl`, `tables`, CDN `edge`) — see `response-cache.md`. Signing and checking tokens in depth (`jwt`, `keys:`, the JWKS), outside sign-ins (`accounts.*`), forms other sites post (`config.crossSite`), allowed sites — see `app-standards.md`.
 >
-> **Availability:** `server/` routes ship in every App release (2026.1.0+), so there is nothing to detect for the folder itself. Later additions carry their floor inline: bare `/api/{path}` routes and origin mode **2026.1.2+**, the `platform` descriptor **2026.1.4+** (absent below it, so read `platform?.version` / `platform?.capabilities`), and `notify()` reaching the installed app, `jwt`, `accounts` and `config.crossSite` **2026.2.0+**. Below a floor, follow that section's fallback.
+> **Availability:** `server/` routes ship in every App release (2026.1.0+), so there is nothing to detect for the folder itself. Later additions carry their floor inline: bare `/api/{path}` routes and origin mode **2026.1.2+**, the `platform` descriptor **2026.1.4+** (absent below it, so read `platform?.version` / `platform?.capabilities`), and `notify()` reaching the installed app, `jwt`, `accounts`, `config.crossSite` and `config.action` **2026.2.0+**. Below a floor, follow that section's fallback.
 
 Apps can include **server-side JavaScript handlers** that run on the Informer server in sandboxed V8 isolates. These handlers have direct access to the app's Postgres workspace and can make authenticated API calls — ideal for business logic, data transformations, webhooks, or anything that shouldn't run in the browser.
 
@@ -61,7 +61,7 @@ Each handler function receives a single context object with these properties:
 |----------|------|-------------|
 | `query` | `async (sql, params?) => rows` | Execute SQL against the app's workspace. Returns an array of row objects. |
 | `transaction` | `async (fn) => result` | Run `fn({ query })` in one DB transaction: commits when it resolves, rolls back if it throws. Does not nest. See [Using `transaction()`](#using-transaction). |
-| `fetch` | `async (path, options?) => { status, body }` | Make an authenticated API call through Informer (subject to the app's whitelist). Any non-binary body that parses as JSON comes back parsed, whatever its content type (a `text/plain` `42` arrives as a number); other text comes back as a string. A binary response under 400 (any content type but JSON, `text/*` or an event stream: images including SVG, PDF, zip, wasm) comes back as a base64 envelope — see pitfall 5 under [Using `fetch()`](#using-fetch). Not in a channel actor, where it throws — `channel-actors.md`. |
+| `fetch` | `async (path, options?) => { status, body }` | Make an authenticated API call through Informer (subject to the app's whitelist, except that an action's handler may also read the items it was handed, **2026.2.0+**: [Actions on Informer's Items](#actions-on-informers-items-202620)). Any non-binary body that parses as JSON comes back parsed, whatever its content type (a `text/plain` `42` arrives as a number); other text comes back as a string. A binary response under 400 (any content type but JSON, `text/*` or an event stream: images including SVG, PDF, zip, wasm) comes back as a base64 envelope — see pitfall 5 under [Using `fetch()`](#using-fetch). Not in a channel actor, where it throws — `channel-actors.md`. |
 | `context` | `object` | Typed dep proxies keyed by slot name. Call deps as `context.<slotName>.<method>(args)`. Methods per `target`: `dataset` → `search(esQuery)` / `fields()`; `query` → `execute(params)`; `datasource` → `query({ language, payload, params?, inputs?, limit? })`, returning an array of rows — `language` follows the datasource (`'sql'`, `'u2'`, `'informer'`, `'web'`), and in SQL `$name` binds from `params` (declared `inputs` **2026.1.3+**, `params` alone **2026.1.4+**), so never interpolate request input into `payload` (rules: `informer-yaml.md` → "Datasource slot queries"); `integration` → `request(opts)`. Throws boom 422 with `errorCode: 'dependency_unbound'` if the installer hasn't bound the slot yet, or `'dependency_broken'` if the bound target was deleted. Prefer this over raw `fetch()` — slots survive bundle export/import and resource renames; raw paths don't. Empty in a channel actor. |
 | `respond` | `async (response) => void` | Send an early HTTP response while the handler continues running in the background. Accepts the same shape as a synchronous return — a response object (`{ status, headers?, body?, encoding? }`) or any plain value (wrapped as 200 JSON). See [Using `respond()`](#using-respond). **2026.1.4+** throws once `app.routes.maxBackgroundPerApp` (10) of the App's handlers are still running after `respond()` on this server. |
 | `load` | `async (spec) => { id, status }` | Start a warehouse load into the App's own tables from a dependency slot. It runs as a task in the ledger, outside the isolate; return the descriptor so the page can watch `/api/tasks/{id}/events`. Throws before any task exists on an unbound or broken source slot (422 `dependency_unbound` / `dependency_broken`), a load already touching those tables (409 `load_already_running`) or a spent compute budget (402 `compute_budget_exhausted`). Not in a channel actor. See `warehouse-etl.md`. **2026.2.0+** |
@@ -280,7 +280,7 @@ export async function POST({ transaction, request }) {
 
 ## Using `fetch()`
 
-The `fetch` callback makes authenticated API calls through Informer, using the viewer's credentials. It goes through the same whitelist as client-side API calls, so the endpoint must be allowed in `informer.yaml`.
+The `fetch` callback makes authenticated API calls through Informer, using the viewer's credentials. It goes through the same whitelist as client-side API calls, so the endpoint must be allowed in `informer.yaml`. The one exception: an action's handler may also read the items it was handed, a fixed set of paths per kind, without an `access:` entry (**2026.2.0+**, [Actions on Informer's Items](#actions-on-informers-items-202620) → Reading the items).
 
 ```javascript
 export async function GET({ fetch }) {
@@ -488,12 +488,89 @@ export async function POST({ query, request }) {
 | `implements` | `string` \| `string[]` | none | **2026.2.0+** The app interface operations this route implements: `'tickets.search'` (every major the App implements) or `'tickets@1.search'` (one). Makes the implementing method public API, not the file's other methods; deploy checks method, path parameters and declared `schema` against the interface and warns on a mismatch. See `app-interfaces.md`. |
 | `cache` | `true` \| `{ ttl, vary, tables, edge }` | none | **2026.2.0+** (older servers ignore it). `GET` only: `200` responses get an `ETag`, and a matching `If-None-Match` answers `304` before the handler loads, until a workspace write, deploy, env change or `ttl` invalidates it. Reads through `fetch()` / `context` slots need a `ttl`. Full rules: `references/response-cache.md`. |
 | `crossSite` | `boolean` | `false` | **2026.2.0+**, origin mode, `public: true` Apps. A `POST` handler under `server/public/` takes a form another site posts (an LTI login or launch, a payment provider's return), always signed out (`request.user` `null`, `request.roles` `[]`, whatever cookie rides). Elsewhere it is ignored with a deploy warning. Refusals: `403` `cross_site_not_accepted` (a route that doesn't take one), `cross_site_platform_api` (a platform API); multipart `415`. See `app-standards.md`. |
+| `action` | `{ on, title, group?, permission?, roles? }` | none | **2026.2.0+** (older servers ignore it). A `POST` handler under `server/` only: offer the route as an action on Informer's items, from an item's page, a row's menu, or a selection. See [Actions on Informer's Items](#actions-on-informers-items-202620). |
 
-**`config`, `schema`, and `description` are read as literals.** The deploy scanner lifts `export const config = { … }` (and `export const schema = { … }`, `export const description = '…'`) out of the source text and evaluates each on its own, with none of the file's imports in scope. Write them as self-contained literals directly on the `export const`: no identifiers from imports (`enum: STATUS_OPTIONS`), no spreads of imported objects, no `export { config }` re-export. A `config` that can't be evaluated **fails the deploy** (it may carry the role gate); a `schema` or `description` that can't be evaluated is **dropped with a deploy warning** and the route publishes with no contract. Need the same values at runtime? Keep the literal in the handler and import it from there, or mirror it in a `lib/` module with a test pinning the copy.
+**`config`, `schema`, `description` and an action's `form` are read as literals.** The deploy scanner lifts `export const config = { … }` (and `export const schema = { … }`, `export const description = '…'`, `export const form = { … }`) out of the source text and evaluates each on its own, with none of the file's imports in scope. Write them as self-contained literals directly on the `export const`: no identifiers from imports (`enum: STATUS_OPTIONS`), no spreads of imported objects, no `export { config }` re-export. A `config` or `form` that can't be evaluated **fails the deploy** (`config` may carry the role gate); a `schema` or `description` that can't be evaluated is **dropped with a deploy warning** and the route publishes with no contract. Need the same values at runtime? Keep the literal in the handler and import it from there, or mirror it in a `lib/` module with a test pinning the copy.
 
 ### Describing your routes for consumers
 
 Two sibling exports enrich the App's `openapi.json` contract — the document other Apps (and their dev tooling) read instead of your source. `export const description = '<string literal>'` sets the operation description; `export const schema = { GET: { query, response }, POST: { body } }` declares JSON-Schema shapes per method (a flat, non-method-keyed schema applies to every exported method). Full contract semantics, the `config.api = 'public'` marker, and the root `API.md` guide: `references/app-api.md`.
+
+## Actions on Informer's Items (**2026.2.0+**)
+
+A `server/` route whose `config` carries `action` adds an action to the items Informer lists, after the ones plugins add: on an item's page, in a row's menu, and on a selection in the list, each time as an entry of its own with the App's icon, after the item's own entries and before **Delete**. Choosing it calls the route's `POST` handler as that person, with the items. Use it when the App's work starts from something the person is already looking at in Informer ("profile this Dataset", "file a ticket about these Reports", "reassign these Jobs"), rather than making them open the App and find the item again.
+
+```javascript
+// server/actions/profile.js
+export const config = {
+    action: {
+        on: ['dataset.page', 'dataset.row', 'dataset.bulk'],
+        title: 'Profile with Acme',
+        permission: 'write',   // optional: dataset:write on each item
+        roles: ['analyst']     // optional: one of this App's roles from informer.yaml
+    }
+};
+
+// optional: a form Informer draws before calling the route; its values arrive as `values`
+export const form = {
+    sections: [{ fields: [{ key: 'depth', label: 'Depth', control: 'number', min: 1 }] }]
+};
+
+export async function POST({ request, fetch }) {
+    const { kind, items, values } = request.body;
+    for (const item of items) {
+        const { status } = await fetch(`datasets/${item.id}/fields`);
+        if (status !== 200) return { status, body: { message: `Could not read ${item.name}` } };
+        // ...
+    }
+    return { message: `Profiling ${items.length}`, open: { path: '/runs/latest' } };
+}
+```
+
+| `config.action` | Type | Meaning |
+|---|---|---|
+| `on` | `string[]` | Required. Where it shows: `<kind>.<point>`, a kind of `dataset`, `datasource`, `report`, `query`, `job` or `library`, and a point of `page` (the item's page), `row` (a list row's menu) or `bulk` (a selection) |
+| `title` | `string` | Required, 1 to 200 characters. Shown as written in every language; a superuser may rename it |
+| `group` | `string` | 1 to 200 characters, shown as written. This App's actions with the same `group` sit under one submenu entry named by it, where the first of them would be; without one, the action is an entry of its own. Give one only when the App has several actions on the same items. Changing it alone keeps the entry accepted |
+| `permission` | `string` | Checked as `<kind>:<permission>` on each item (`write` is `dataset:write`). An item without it is left out of a selection; a page or row without it does not show the action |
+| `roles` | `string[]` | This App's roles: the action shows only to a person holding one |
+
+`export const form` is optional, a literal like `config` (an object, never a function), in the vocabulary plugins' forms use: `sections: [{ label?, fields: [{ key, label, control, ... }] }]` with controls such as `text`, `number`, `textarea`, `select` (`options`), `checkbox`, `string-list`, `timezone` and `notice`. Deploy fails on a form Informer cannot draw, naming the file.
+
+**Its name.** The route's path names it: `server/actions/profile.js` is `actions.profile`, linked as `app.<app id>.actions.profile`. The path takes letters, digits, `-` and `_`, and no `[parameter]`. A malformed `config.action`, an action file with no `POST`, or a path with a parameter fails the deploy, naming the file. Roles `informer.yaml` does not define, a `permission` one of its kinds lacks, or `config.action` outside `server/` deploy with a warning; an action whose `roles` are all undefined shows to no one. A Magic Report (`type: report`) has no `fetch()` to read the items, so its actions are dropped with a warning.
+
+**Nobody sees it until a superuser accepts it.** Each deploy proposes one entry per action (a draft proposes none). A superuser accepts, renames, orders or declines it: **Settings > Menus** in Informer GO (also offered right after a Marketplace install), or `/api/app-entries`, sending the `proposal` they read, as `informer-yaml.md` → `contributes:` describes. Accepting fixes the entry's label: the superuser's, or else `title` as it is then. A redeploy that changes only `title`, or only the order of `on` or `roles`, keeps an accepted entry and its label; the new `title` waits in Settings > Menus until a superuser picks "Use the app's name", which makes the entry follow `title` from then on. A change to what `on`, `permission` or `roles` covers proposes it again; removing the route removes the entry. After it is accepted, a person sees the action who can open the App, holds one of `roles` if it names any, holds one of the route's own `config.roles` if it names any, and holds `permission` on the item if it names one. An App's own requests to Informer are offered no actions, and the action routes answer them `404`. Tell the person deploying to ask their superuser to accept it, or no one will see it.
+
+**The body.** Informer checks the roles once, then read access and the permission on each item, and posts only the items the person may act on. On a selection where the person holds `permission` on none of the items they can read, it answers `403`, and where none of those offers the action (a draft offers none) `409`, without calling the route:
+
+```json
+{ "kind": "dataset", "items": [{ "id": "6f1c…", "name": "Orders", "kind": "dataset" }], "values": { "depth": 2 } }
+```
+
+`kind` is the kind of the page or list it was chosen from; each item carries its own, since an action on Reports and Ad Hoc Queries may act on both in one selection. A selection posts 1 to 100 items. `values` is the form's values, or `{}`; check them yourself. `item.id` is the item's id, never its `owner:slug`.
+
+**Reading the items.** Until the handler finishes, `fetch()` may read the items it was handed, as the person and without an `access:` entry, but only these paths under each item's address:
+
+| Kind | What `fetch()` may read |
+|---|---|
+| Dataset | `GET datasets/<id>`, `/fields`, `/data` and `/export/*`, and `GET` or `POST` `/_search` |
+| Ad Hoc Query | `GET queries/<id>` and `/fields` |
+| Datasource, Report, Job | `GET datasources/<id>`, `reports/<id>` or `jobs/<id>`: the item alone |
+| Library | `GET libraries/<id>/files`, `/files/*` and `/files/*/contents`. Not `libraries/<id>` itself, whose representation embeds its Integration's headers |
+
+Nothing else, of these items or their kind, unless `access:` whitelists it: a deployed action that calls `jobs/<id>/history` or `libraries/<id>` gets `403`. The access ends when the handler finishes, its `respond()` background work included, and a call to the same route from anywhere else (the App's own page, `curl`) gets no such access, only what `access:` allows, so don't build an action that also serves as a page route. Paths are relative to `/api/`, as everywhere in `fetch()`.
+
+**The answer.**
+
+| Field | Meaning |
+|---|---|
+| `message` | What Informer shows afterward. When absent, a plain "Done", except where `open` takes the person to a page, which then says it worked |
+| `skipped` | On a selection, how many items the route left out. Informer adds the ones it left out itself and shows the total |
+| `open` | Where Informer goes next: `{ path }`, a page of this App from its root (one leading `/`, no `//`, backslash or whitespace), or `{ link, params }`, an app interface's handoff link such as `tickets.create` (see `app-interfaces.md`), resolved as this App's own handoff links are, never to this App itself |
+
+An action names no other App and no URL directly: `{ link, params }` reaches whichever App the tenant chose for the interface. Where no App takes the link (none implements it or is chosen as its default, the person can't open it, or the interfaces haven't loaded yet) the action still answers `200` with its message, and Informer GO opens a page that says why. A link the interfaces don't define, or params the link refuses (with a default App or without one), is the route's mistake and answers `500`, as any other `open` shape does. **That `500` comes after the handler has finished**: Informer's own writes roll back, but the App's database writes and outside calls stand, and the person, shown an error, may choose the action again and repeat them. Check `open`, and `params` against the interface, before doing the work. A `4xx` the route returns (`return { status: 422, body: { message } }`) is the action's answer, its `message` shown. A `401`, a throw or a `5xx` answers `502` with the route's message (and its `correlationId`, when the body carries one), and a handler past `config.timeout` `504`. The person waits for the answer: for long work, start it with `respond()` and answer at once, saying where its result will appear.
+
+**Below 2026.2.0** the server ignores `config.action` and `form`: the route deploys as an ordinary `POST` and no menu item appears. There is no `platform.capabilities` flag for it, so declare `requires: { informer: '>=2026.2.0' }`. `npm run dev` adds nothing to Informer's menus either: test an action against a deployed App, after its entry is accepted.
 
 ## Using `notify()`
 
@@ -679,7 +756,7 @@ For HTTP, hashing, base64, and markdown, use the injected sandbox helpers (`fetc
 Server handlers run in a sandboxed V8 isolate. This means:
 
 - **No Node.js APIs** — no `require()`, `fs`, `http`, `process`, `Buffer`, etc. The bundler blocks these as imports (see [Imports](#imports) above); even if you got one past the bundler, the runtime has no Node module system to load it.
-- **No network access** — all external calls must go through `fetch()` (which enforces the whitelist)
+- **No network access** — all external calls must go through `fetch()` (which enforces the whitelist, except for the items an action's handler was handed, **2026.2.0+**)
 - **`jwt` and `accounts` are host-backed** (**2026.2.0+**, async) — `jwt.sign` signs with an App key whose private half stays on the server; `jwt.verify` / `jwt.decode` check and read tokens against keys you hand over and reach no network, so fetch a signer's key set through an Integration or slot. `accounts.beginSignIn` / `finishSignIn` bind a sign-in's state to the requesting browser with a cookie and work only before the handler responds. Errors carry a stable `err.code`. See `app-standards.md`.
 - **No filesystem** — use `query()` for persistence (a `cli/` command in a session reaches the person's own folders through `client.files` — `cli.md`)
 - **No `URL` or `URLSearchParams`** — the isolate has JavaScript's built-ins, not the browser's or Node's web APIs, so `new URL(...)` throws a `ReferenceError` (inside a `try` it fails silently). Take addresses apart with a regex or string methods, and build query strings with `encodeURIComponent`. There is no `request.url` either; read `request.path` / `request.query` / `request.params`, and `request.app` for the App's own addresses.
@@ -850,6 +927,6 @@ Server routes run locally during `npm run dev` via Vite's `ssrLoadModule()`. The
 
 No extra configuration is needed beyond having `.env` set up with `INFORMER_URL` and credentials. If your handlers use `query()`, ensure `migrations/` exists so the workspace is auto-provisioned (see `persistence.md`).
 
-**Not emulated in dev.** The dev handler bag carries `request`, `context`, `query`, `fetch`, `respond`, `emit`, `broadcast`, `notify`, `email`, `embed`, `crypto`, `markdown`, `uploads`, `downloads`, `log`, `env`, and `platform` — but not `transaction()`, `extractText()`, or the `base64*` helpers. A handler that uses one of those works only against a deployed app. With plugin 2.15.0+ the dev bag also carries `jwt` and (in `server/` handlers) `accounts`, whose methods all throw (`jwt_failed`, `accounts_unavailable`) with a message to deploy; with older plugins both are `undefined` in dev. `config.crossSite`, `public:` serving and allowed sites are not mirrored either (`platform.capabilities.publicAccess` / `accounts` / `embedding` are `false`) — see `app-standards.md`. From plugin 2.11.0 the dev server also runs `channels/` handlers (`join` / `joined` / `leave` / event exports) and the page's `send()` — see `channels.md`.
+**Not emulated in dev.** The dev handler bag carries `request`, `context`, `query`, `fetch`, `respond`, `emit`, `broadcast`, `notify`, `email`, `embed`, `crypto`, `markdown`, `uploads`, `downloads`, `log`, `env`, and `platform` — but not `transaction()`, `extractText()`, or the `base64*` helpers. A handler that uses one of those works only against a deployed app. With plugin 2.15.0+ the dev bag also carries `jwt` and (in `server/` handlers) `accounts`, whose methods all throw (`jwt_failed`, `accounts_unavailable`) with a message to deploy; with older plugins both are `undefined` in dev. `config.crossSite`, `public:` serving and allowed sites are not mirrored either (`platform.capabilities.publicAccess` / `accounts` / `embedding` are `false`) — see `app-standards.md`. `config.action` adds nothing to Informer's menus in dev, and `fetch()` there reads as the developer with no whitelist and no grant, so it reaches more than a deployed action can: a read that works in dev may answer `403` once deployed. Test actions against a deployed App. From plugin 2.11.0 the dev server also runs `channels/` handlers (`join` / `joined` / `leave` / event exports) and the page's `send()` — see `channels.md`.
 
 `embed()` is present but throws: the dev mirror reports `platform.capabilities.embeddings === false` and the pump never runs locally, so an app sees in dev exactly what it sees on an install without the feature — a written explanation rather than a bare "embed is not a function". **Feature-detect on `platform?.capabilities?.embeddings`, not `typeof embed`**, which only distinguishes an older server (no `embed` at all) from a newer one; keep the optional chaining, since an older server has no `platform` either. See `embeddings.md`. **2026.1.4+**, plugin **2.12.0+**: `informer({ mock: { platform: { capabilities: { embeddings: true } } } })` binds the dev `embed()` to the deployed app's `_embed` route instead; what that needs, costs, and does not do is under Feature detection in `embeddings.md`.
