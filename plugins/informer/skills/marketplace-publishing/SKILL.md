@@ -415,6 +415,12 @@ depend on with `target: interface`. Authoring both sides lives in the **magic-ap
   only once a superuser makes it the tenant's default (the install dialog offers it). Say so in
   the listing. Two exceptions need no default: an `all: true` slot reaches every implementer
   its identity can read, and an interface with `defaultApp: false` takes no default at all.
+- **A pack that implements a view is a plugin** (**2026.2.0+**, I5-13684, I5-13686, I5-13687):
+  another App's managers add it in Manage › Plugins, and the first install offers it to each
+  installed App whose `plugins: true` slot it fits. No superuser default is involved. Say in
+  the listing which Apps it plugs into and that its view needs a server that serves Apps on
+  their own origins. A plugin that reads Informer asks each viewer to allow it once, outside
+  the host's frame.
 
 **Publishing an interface of your own.** A publisher's account owns the interfaces under its
 handle (`<handle>/<name>`), created, versioned and published from its console (Studio) through
