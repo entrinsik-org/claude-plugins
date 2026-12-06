@@ -492,10 +492,14 @@ view.destroy();            // when your page stops showing it
 | `view_plugin_unreachable` | The App isn't added to the slot, is in Recently Deleted, implements none of its majors, or the viewer can't open it. Every mount in vite dev |
 | `view_undefined` | The interface defines no such view, or the App maps no page to it |
 | `view_params_invalid` | The params don't fit the view (`err.problems`), or a param filling the page path is empty, holds a `/`, or is `.` or `..` |
+| `view_plugin_no_origin` | The plugin has no origin of its own to show the view from |
 | `view_informer_user_required` | The viewer signed in with one of your App's own accounts: views show only to people signed in to Informer |
+| `view_personal_session_required` | The viewer opened your page through a share link or while impersonating someone: views show only to people signed in as themselves |
 | `view_consent_required` | The viewer hasn't yet allowed the plugin's access to Informer, which is never asked inside a frame. `err.url` is the plugin's own page: offer to open it in a new tab, then mount again |
+| `interface_catalog_unavailable` | The server has no copy of the interface catalog yet: offer a retry |
 | `view_timeout` | The view's page didn't call `ready()` within 10 s |
 | `view_error` | The view called `error(message)` |
+| `request_failed` | The server refused without a code, such as for a viewer whose session ended |
 
 **Views need Apps on their own origins** (`app.appsBaseUrl`). On a server without them, `plugins()` still lists the Apps added but every `views` is `[]`, so a host that draws a place per listed view draws none; every mount ends with `origin_mode_required`, and deploy warns `interface_plugins_views_need_origin_mode`. Server-side calls through the slot work in either mode.
 
