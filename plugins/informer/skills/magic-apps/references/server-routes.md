@@ -488,7 +488,7 @@ export async function POST({ query, request }) {
 | `implements` | `string` \| `string[]` | none | **2026.2.0+** The app interface operations this route implements: `'tickets.search'` (every major the App implements) or `'tickets@1.search'` (one). Makes the implementing method public API, not the file's other methods; deploy checks method, path parameters and declared `schema` against the interface and warns on a mismatch. See `app-interfaces.md`. |
 | `cache` | `true` \| `{ ttl, vary, tables, edge }` | none | **2026.2.0+** (older servers ignore it). `GET` only: `200` responses get an `ETag`, and a matching `If-None-Match` answers `304` before the handler loads, until a workspace write, deploy, env change or `ttl` invalidates it. Reads through `fetch()` / `context` slots need a `ttl`. Full rules: `references/response-cache.md`. |
 | `crossSite` | `boolean` | `false` | **2026.2.0+**, origin mode, `public: true` Apps. A `POST` handler under `server/public/` takes a form another site posts (an LTI login or launch, a payment provider's return), always signed out (`request.user` `null`, `request.roles` `[]`, whatever cookie rides). Elsewhere it is ignored with a deploy warning. Refusals: `403` `cross_site_not_accepted` (a route that doesn't take one), `cross_site_platform_api` (a platform API); multipart `415`. See `app-standards.md`. |
-| `action` | `{ on, title, permission?, roles? }` | none | **2026.2.0+** (older servers ignore it). A `POST` handler under `server/` only: offer the route as an action on Informer's items, from an item's page, a row's **Apps** entry, or a selection. See [Actions on Informer's Items](#actions-on-informers-items-202620). |
+| `action` | `{ on, title, group?, permission?, roles? }` | none | **2026.2.0+** (older servers ignore it). A `POST` handler under `server/` only: offer the route as an action on Informer's items, from an item's page, a row's menu, or a selection. See [Actions on Informer's Items](#actions-on-informers-items-202620). |
 
 **`config`, `schema`, and `description` are read as literals.** The deploy scanner lifts `export const config = { … }` (and `export const schema = { … }`, `export const description = '…'`) out of the source text and evaluates each on its own, with none of the file's imports in scope. Write them as self-contained literals directly on the `export const`: no identifiers from imports (`enum: STATUS_OPTIONS`), no spreads of imported objects, no `export { config }` re-export. A `config` that can't be evaluated **fails the deploy** (it may carry the role gate); a `schema` or `description` that can't be evaluated is **dropped with a deploy warning** and the route publishes with no contract. Need the same values at runtime? Keep the literal in the handler and import it from there, or mirror it in a `lib/` module with a test pinning the copy.
 
@@ -498,7 +498,7 @@ Two sibling exports enrich the App's `openapi.json` contract — the document ot
 
 ## Actions on Informer's Items (**2026.2.0+**)
 
-A `server/` route whose `config` carries `action` adds an action to the items Informer lists, beside the ones plugins add: on an item's page, in a row's menu, and on a selection in the list, each time under one **Apps** entry (in a row's menu, after **More actions**). Running it calls the route's `POST` handler as the person who ran it, with the items. Use it when the App's work starts from something the person is already looking at in Informer ("profile this Dataset", "file a ticket about these Reports", "reassign these Jobs"), rather than making them open the App and find the item again.
+A `server/` route whose `config` carries `action` adds an action to the items Informer lists, after the ones plugins add: on an item's page, in a row's menu, and on a selection in the list, each time as an entry of its own with the App's icon, after the item's own entries and before **Delete**. Running it calls the route's `POST` handler as the person who ran it, with the items. Use it when the App's work starts from something the person is already looking at in Informer ("profile this Dataset", "file a ticket about these Reports", "reassign these Jobs"), rather than making them open the App and find the item again.
 
 ```javascript
 // server/actions/profile.js
@@ -506,6 +506,7 @@ export const config = {
     action: {
         on: ['dataset.page', 'dataset.row', 'dataset.bulk'],
         title: 'Profile with Acme',
+        group: 'Acme tools',   // optional: one submenu for this App's actions that share it
         permission: 'write',   // optional: dataset:write on each item
         roles: ['analyst']     // optional: one of this App's roles from informer.yaml
     }
@@ -531,6 +532,7 @@ export async function POST({ request, fetch }) {
 |---|---|---|
 | `on` | `string[]` | Required. Where it shows: `<kind>.<point>`, a kind of `dataset`, `datasource`, `report`, `query`, `job` or `library`, and a point of `page` (the item's page), `row` (a list row's menu) or `bulk` (a selection) |
 | `title` | `string` | Required, 1 to 200 characters. Shown as written in every language; a superuser may rename it |
+| `group` | `string` | 1 to 200 characters, shown as written. This App's actions with the same `group` sit under one submenu entry named by it, where the first of them would be; without one, the action is an entry of its own. Give one only when the App has several actions on the same items. Changing it alone keeps the entry accepted |
 | `permission` | `string` | Checked as `<kind>:<permission>` on each item (`write` is `dataset:write`). An item without it is left out of a selection; a page or row without it does not show the action |
 | `roles` | `string[]` | This App's roles: the action shows only to a person holding one |
 

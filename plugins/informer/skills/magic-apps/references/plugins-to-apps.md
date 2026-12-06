@@ -29,6 +29,7 @@ A plugin's navigation entry needs no replacement icon: the App has its own, and 
 | `entity` and `points` | `on`, each place in full: `dataset.page`, `report.bulk` |
 | `id` | The route's path: `server/actions/flag.js` is `actions.flag`, linked as `app.<app id>.actions.flag` |
 | `title`, an i18n key or words | `title`, words; a superuser may rename it |
+| `group`, an i18n key or words: the plugin's actions that share it sit under one submenu entry | `group`, words: the App's actions that share it sit under one submenu entry |
 | `permission`, required | `permission`, optional; `roles` limits it to people holding one of the App's roles |
 | `form`, or `(req, entity) => form` | `export const form`, one form for every item |
 | `isEligible(req, entity)` | None: every item the person may act on offers it. Leave out the items the route can't act on, and answer how many as `skipped` |
