@@ -109,7 +109,7 @@ implements:                        # the interfaces this App provides
     links: { create: /tickets/new, view: /tickets/:key }
     events: { created: ticket_created }
   results-panel@1:
-    views: { panel: /panel }       # the page another App frames for the view; :name segments fill from params
+    views: { panel: /panel }       # the page another App frames for the view; each :name is a whole segment, filled from params
 
 events:
   ticket_created:

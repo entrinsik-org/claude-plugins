@@ -505,7 +505,7 @@ view.destroy();            // when your page stops showing it
 
 ### Implementing a view
 
-Map each view to the page it shows under `implements:`. The path's `:name` segments fill from the params:
+Map each view to the page it shows under `implements:`. Each `:name` is a whole segment (`/panel/:id`, never `/panel-:id`) and fills from the params. Deploy refuses a page under Informer's own routes (`/api`, `/_`, `/-`, `/_app`, `/_uploads`, `/_downloads`, `/_automations`):
 
 ```yaml
 implements:
@@ -527,7 +527,8 @@ view.error('This Dataset has no fields to profile');              // the host en
 - A view is drawn inside the host's page: fit the view's height range, follow the host's theme, and pad your page as you would a full one (the host draws the frame edge to edge).
 - The frame can't navigate the top window, so open any other page in a new tab.
 - `ready({ autoResize: false })` plus `view.resize(height)` for a page whose body is sized to the viewport (such a body never shrinks).
-- Only the hosts that added your App may frame the page a view maps to; your other pages gain no new framers.
+- Only the hosts that added your App, among those the viewer can open, may frame the page a view maps to; your other pages gain no new framers.
+- The view's `params` and `returns` are checked against a subset of JSON Schema: `$ref`, `type`, `enum`, `format` (`date-time`, `date`, `uri`, `email`, `uuid`), `minimum`, `maximum`, `minLength`, `maxLength`, `minItems`, `maxItems`, `properties`, `required`, `additionalProperties`, `items`. A value that isn't plain JSON, or a rule outside the subset, doesn't fit.
 - Opened on its own (no host), `ready()` answers `false`: draw a short note saying where the page shows instead.
 
 ## Default apps (what the administrator does)
