@@ -18,7 +18,7 @@ serves anonymously and has none of the `/_auth` surface.
 ## The one-sentence model
 
 > Apps have **accounts**; accounts have **issuers** (`informer`, `local`,
-> `oidc:<name>`, `realm:<id>`, `app:<callerId>`); sessions bind an account to
+> `oidc:<name>`, `realm:<digest>`, `app:<callerId>`); sessions bind an account to
 > the app's origin as an HttpOnly cookie; role authority is per-issuer.
 
 **Pick the door first.** For an app the organization's own people use
@@ -35,7 +35,7 @@ Whatever the door, your handlers see the same thing:
 ```js
 request.user = {
     id,        // stable account uuid — key your data on this
-    issuer,    // 'informer' | 'local' | 'oidc:<name>' | 'realm:<id>' | 'app:<callerAppId>'
+    issuer,    // 'informer' | 'local' | 'oidc:<name>' | 'realm:<digest>' | 'app:<callerAppId>'
     subject,   // identity at the issuer (username / email / oidc sub / caller account id)
     email, name, claims
 }
@@ -108,7 +108,7 @@ which they want before building; it decides what the app can do.
 | | **Informer users** (the default) | **App accounts** |
 |---|---|---|
 | A first sign-in creates | an Informer user of the tenant, matched or created by the realm's own rules (allowed email domains, create on first sign-in) — counts as a user (a seat) | an account in this app only; no Informer user, no seat |
-| `request.user` | `issuer: 'informer'`, with `username` / `displayName` | `issuer: 'realm:<id>'`, no `username`; `subject` is the provider's `sub` (email is profile, never identity) |
+| `request.user` | `issuer: 'informer'`, with `username` / `displayName` | `issuer: 'realm:<digest>'`, no `username`; `subject` is the provider's `sub` (email is profile, never identity) |
 | Other apps and GO | one sign-in opens every app shared with them, and GO, with no second prompt (the Informer session is set too) | this app only |
 | Platform APIs (`access.apis`) | yes, as that user | never |
 | Roles | the connection's default role, granted as a share on the user (so Sharing shows it); more through Sharing and teams | the connection's default role on every request, plus grants in the App accounts tab |
@@ -117,6 +117,13 @@ which they want before building; it decides what the app can do.
 | Setup at the provider | none: Informer's own registration is reused | an identity admin adds the realm's app accounts redirect URI once, then runs Test on the method's page |
 | Refused when | the realm has no OIDC or SAML method turned on, or is set for app accounts only | the app is not `public: true` or has no apps address yet; the method is SAML, turned off, or a legacy domain's; Informer MFA is on for the method; the realm only lets in people who already exist; the button stays hidden until the provider has been seen to accept the redirect URI |
 | Changing it | can switch to app accounts once, in place (the access the door gave ends); never back | changing the method means disconnecting and connecting again; accounts are never converted |
+
+An app account's `realm:` issuer is an opaque digest of the realm, the method
+and the provider behind it, not the domain's id: test
+`issuer.startsWith('realm:')`, never compare it to a `domainId`. A new method
+or a new provider behind the same realm makes new accounts, so the old
+accounts' `id`s, and any data keyed on them or on `issuer` + `subject`, do not
+carry over.
 
 **Informer users is the right choice for an organization's own people**:
 employees taking training, staff using several internal apps. The app gets a
@@ -175,7 +182,13 @@ app's.
    } else {
        const { providers } = await res.json();
        const doors = providers.filter(p => p.kind === 'domain');
-       container.innerHTML = doors.map(p => `<a class="provider-btn" href="${p.start}">${p.label}</a>`).join('');
+       container.replaceChildren(...doors.map(p => {
+           const a = document.createElement('a');   // built, never innerHTML: label is the admin's free text
+           a.className = 'provider-btn';
+           a.href = p.start;
+           a.textContent = p.label;
+           return a;
+       }));
    }
    ```
 
@@ -291,8 +304,9 @@ The platform holds the credentials (bcrypt, lockout, rate limits); your app
 never touches password material. Sessions are HttpOnly origin cookies with
 sliding renewal — never store tokens in JS.
 
-**Session probe pattern**: call any ordinary route (e.g. a `server/me.js`
-returning `request.user`) — 401 means signed out.
+**Session probe pattern**: the same public `server/public/me.js` as step 1
+of *Building the page* above, which answers `{ user: null }` when signed out.
+Decide the page from it, never from a data route's 401.
 
 ## OIDC — an IdP the app's author registers with
 
