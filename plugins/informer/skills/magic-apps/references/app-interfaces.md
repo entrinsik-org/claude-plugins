@@ -475,7 +475,7 @@ dependencies:
 const apps = (await window.__INFORMER__.plugins('panels')).filter(app => app.views.includes('panel'));
 const view = window.__INFORMER__.mountView(element, { slot: 'panels', app: apps[0].id, view: 'panel', params: { source: 'dataset', id } });
 view.on('ready', () => { /* drawn: hide your spinner */ });
-view.on('return', values => { /* already checked against the view's returns */ });
+view.on('return', values => { /* already checked against the view's returns; an offer: act on it only from the person's click in your page */ });
 view.on('error', err => { /* err.code, err.message, err.url: the mount ended; show it with a retry that mounts again */ });
 view.update({ params });   // throws view_params_invalid for params the view refuses
 view.destroy();            // when your page stops showing it
@@ -524,6 +524,7 @@ view.return({ addFilter: { field, values: [value] } });           // throws view
 view.error('This Dataset has no fields to profile');              // the host ends the mount
 ```
 
+- Call `view.return()` from the person's click, never on a timer or in answer to `params`. A return is an offer the host shows: Query Designer shows a returned filter as an Add filter button above the view and adds it only when the person clicks that, a newer return replaces the offer, and it offers only a field of the results with at most 100 values.
 - A view is drawn inside the host's page: fit the view's height range, follow the host's theme, and pad your page as you would a full one (the host draws the frame edge to edge).
 - The frame can't navigate the top window, so open any other page in a new tab.
 - `ready({ autoResize: false })` plus `view.resize(height)` for a page whose body is sized to the viewport (such a body never shrinks).
