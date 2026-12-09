@@ -4,7 +4,7 @@
 >
 > **Not in this file:** how handler code calls the other slots (`context.<slot>.method()`) — see SKILL.md "Accessing Your Dependencies". Widget declarations (`widgets:` block) — see `widgets.md`. Agent declarations (`agents:` / `events:` blocks) — see `agents.md`. Custom role definitions (`roles:` block) — see SKILL.md "App Roles". The `channels:` relay block's shape is below; its runtime semantics (`broadcast()`, `channels/` handlers, the page API) — see `channels.md`. The `notifications:` opt-in declaration's shape is below; `notify()` and the page API — see `server-routes.md`. `target: interface`, `implements:`, public events and `automations:` started by `on` have their shapes below; the model and every rule — see `app-interfaces.md`. `automations:` with `runAs: user` has its shape below; asking each person and every rule — see `person-automations.md`. `keys:` and `embedding:` have their shapes below; `jwt`, the published key set, allowed sites, outside sign-ins and `config.crossSite` — see `app-standards.md`.
 >
-> **Availability:** `informer.yaml` ships in every App release (2026.1.0+), so there is nothing to detect for the file itself. Later additions carry their floor in their own section: `altBaseUris` on the Integration record **2026.1.1+**, SQL parameter binding **2026.1.3+** (`inputs`) and **2026.1.4+** (`params` alone), `requires:` and `channels:` **2026.1.4+**, the dataset row-filter rules (any-of matching, Default Value, fail-closed) **2026.1.5+**, and `notifications:`, `share:`, row filters on every search path, `target: interface`, `implements:` and public events, `runAs: user` automations, `keys:`, `embedding:`, `clientCredentials` / `clientAssertion` / `$env` Integration addresses, and `env:` values needing `app:manage` **2026.2.0+**. Below a floor, follow that section's fallback.
+> **Availability:** `informer.yaml` ships in every App release (2026.1.0+), so there is nothing to detect for the file itself. Later additions carry their floor in their own section: `altBaseUris` on the Integration record **2026.1.1+**, SQL parameter binding **2026.1.3+** (`inputs`) and **2026.1.4+** (`params` alone), `requires:` and `channels:` **2026.1.4+**, the dataset row-filter rules (any-of matching, Default Value, fail-closed) **2026.1.5+**, and `notifications:`, `share:`, row filters on every search path, `target: interface`, `implements:` and public events, `runAs: user` automations, `keys:`, `embedding:`, `clientCredentials` / `clientAssertion` / `$env` Integration addresses, `env:` values needing `app:manage`, and `env.<KEY>.relay` **2026.2.0+**. Below a floor, follow that section's fallback.
 
 Apps are configured with an `informer.yaml` file in the project root. This single file declares the app's **data dependencies** (typed slots that get bound at install time), any **raw API allowlist** the app needs, **widgets**, **agents**, **live channel relays** (`channels:`), the **push notification opt-in** (`notifications:`), and **custom roles**. It's uploaded automatically on deploy.
 
@@ -262,6 +262,13 @@ the keys to them without an editor; reading the list still takes `app:bind`.
 Write the app's setup instructions (`docs.html`, its own setup screen) for
 those managers, not for every member. On 2026.1.x setting a value takes
 `app:bind` (Member+).
+
+**A value the License Manager's relay fills — `relay:`** (**2026.2.0+**).
+An env entry may carry `relay: { integration, events }`, both required: when
+the named `oauth2`, `mode: shared` integration connects through a relayed
+License Manager alias, the route secret lands in that key and the relay posts
+to the `webhooks/` handler `events` names. See `webhooks.md`, "One URL for
+every customer".
 
 **Cross-tenant bundles:** when an app is exported and imported into another
 tenant, keys + descriptions travel but **values do not** — the receiving
