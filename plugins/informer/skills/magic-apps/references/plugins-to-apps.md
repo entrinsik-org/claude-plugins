@@ -4,7 +4,7 @@
 >
 > **Not in this file:** the action itself (`config.action`, `export const form`, the body, reading the items, the answer) — see `server-routes.md`, Actions on Informer's Items. Menu entries and deep pages (`contributes:`) — see `informer-yaml.md`. A plugin's engine work (datasource types, query languages, flow steps, forms the web client draws) — Informer's developer guide, [Migrating a Plugin's AngularJS UI](https://docs.entrinsik.com/developer/plugin-ui-migration) (published with the 2026.2.0 docs; until then, `packages-standalone/docs/docs/plugin-ui-migration.md` in the i5 repo).
 >
-> **Availability:** Informer **2026.2.0+** (I5-13672, I5-13673, I5-13689). There is no capability flag. Below 2026.2.0 the server ignores `config.action` and `contributes:`, so the route deploys as a plain `POST` and no menu shows it; the plugin's AngularJS screens still work there. Declare `requires: { informer: '>=2026.2.0' }` on the App that replaces them.
+> **Availability:** Informer **2026.2.0+** (I5-13672, I5-13673, I5-13689). There is no flag on the App side; on the plugin side, register 2026.2.0 drivers only when `server.methods.client?.flag` is a function (see What still connects them). Below 2026.2.0 the server ignores `config.action` and `contributes:`, so the route deploys as a plain `POST` and no menu shows it; the plugin's AngularJS screens still work there. Declare `requires: { informer: '>=2026.2.0' }` on the App that replaces them.
 
 ## The rule: build an App
 

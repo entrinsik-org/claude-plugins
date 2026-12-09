@@ -393,7 +393,7 @@ contributes:
     - id: tunnels
       label: Tunnels
       path: /tunnels?status=open
-      roles: [admin]
+      roles: [admin]               # a role from roles:; an entry whose roles are all undefined shows to no one
 ```
 
 - `version`: required, `1`. Anything else fails the deploy.
@@ -422,16 +422,20 @@ contributes:
   `GET /api/app-entries` lists them with each one's `proposal`.
   `PUT /api/app-entries/{id}` takes `{ "state": "accepted", "proposal": … }`
   (or `"declined"`, or a `label`), and `POST /api/app-entries/_accept` takes
-  `{ "appId": …, "entries": [{ "id": …, "proposal": … }] }`. Send the
-  `proposal` you read: a deploy that changed the entry since answers `409`
-  instead of accepting what nobody saw. Accepting with no `label` fixes the
+  `{ "appId": …, "entries": [{ "id": …, "proposal": … }] }` (without
+  `entries`, every entry of the App still waiting). Send the `proposal` you
+  read: a named entry a deploy changed since, one no longer waiting, or one
+  not the App's answers `409` and nothing is accepted, instead of accepting
+  what nobody saw. Accepting with no `label` fixes the
   label to the proposed one at that moment if the entry has none yet; one
   already named (renamed while it waited, or sent back to waiting by a new
   `path` or `roles`) keeps its name. `"label": null` follows the proposed one.
 - `GET /api/app-contributions` answers the accepted entries the caller sees
   (`{ user, pages }`).
 - Servers below 2026.2.0 ignore the key, and open a deep link at
-  `/view/<path>`, which a router based on `<base href>` doesn't match.
+  `/view/<path>`, which a router based on `<base href>` doesn't match. There
+  is no capability flag: declare `requires: { informer: '>=2026.2.0' }`, or
+  on older servers link only to the App's root.
 
 **Deep pages.** Informer GO opens an App at `/apps/{id}`, and the rest of the
 address names the App's page: `/apps/admin:acme/keys/7?sort=age` opens
