@@ -1,10 +1,10 @@
 # Webhooks (Token-Gated External Endpoints)
 
-> **Load this reference when:** receiving callbacks from external services (Stripe, GitHub, Shopify, Slack, Gmail push, etc.) — anything that doesn't come with an Informer user session. Covers the `webhooks/` directory, getting a webhook URL (minting, revoking and rotating webhook tokens, **Copy URL** in the App admin panel, the server's own `401`/`404` rejections), the signed `?token=` URL gate, HMAC body-signature verification with `crypto.verifyHmac()`, and how webhooks differ from `server/` routes (inbound identity only).
+> **Load this reference when:** receiving callbacks from external services (Stripe, GitHub, Shopify, Slack, Gmail push, etc.) — anything that doesn't come with an Informer user session. Covers the `webhooks/` directory, getting a webhook URL (minting, revoking and rotating webhook tokens, **Copy URL** in the App admin panel, the server's own `401`/`404` rejections), the signed `?token=` URL gate, HMAC body-signature verification with `crypto.verifyHmac()`, how webhooks differ from `server/` routes (inbound identity only), and a provider that gives an OAuth app one webhook URL for every customer (Slack's Request URL) — the License Manager's relay, `env.<KEY>.relay`.
 >
 > **Not in this file:** authenticated app-internal routes — see `server-routes.md`. Agents triggered by webhooks via `emit()` — see `agents.md`. Pushing a webhook's result live to open pages via `broadcast()` — see `channels.md`.
 >
-> **Availability:** every released server that runs `webhooks/` (2026.1.0 onward, I5-12605) uses revocable webhook tokens, so there is nothing to feature-detect: a token is minted with `POST /api/apps/{id}/webhook-tokens`, never issued at deploy and never returned by `GET /api/apps/{id}/webhooks` (that endpoint lists routes and invocation stats only). Only unreleased `go` previews before I5-12605 returned each route's URL from `GET /webhooks` with a never-expiring token built in; those tokens do not verify on any released server. The admin panel's **Copy URL** is **2026.1.4+** (I5-13152); below it, mint with the API.
+> **Availability:** every released server that runs `webhooks/` (2026.1.0 onward, I5-12605) uses revocable webhook tokens, so there is nothing to feature-detect: a token is minted with `POST /api/apps/{id}/webhook-tokens`, never issued at deploy and never returned by `GET /api/apps/{id}/webhooks` (that endpoint lists routes and invocation stats only). Only unreleased `go` previews before I5-12605 returned each route's URL from `GET /webhooks` with a never-expiring token built in; those tokens do not verify on any released server. The admin panel's **Copy URL** is **2026.1.4+** (I5-13152); below it, mint with the API. The License Manager's relay (`env.<KEY>.relay`) is **2026.2.0+** (I5-13756), with no `platform.capabilities` flag: declare `requires: { informer: '>=2026.2.0' }` when the App depends on it. Below it the key is ignored, the deploy still succeeds, and nothing registers the install with the relay; there, each customer registers their own provider app (its own client id and secret on the integration), points its webhook URL at the install's own `_hook` URL (**Copy URL**), and fills the env key with that app's signing secret.
 
 Apps can expose **webhook endpoints** that receive requests from external services (Gmail push notifications, Slack commands, Stripe events, etc.) without requiring a logged-in Informer user. Each webhook URL embeds a revocable `token` query parameter that the platform verifies before your handler runs — the endpoint is unguessable and tamper-proof, not anonymous. Webhook handlers run as the app owner and receive the **same handler bag as server routes** — including `query()`, `transaction()`, `fetch()`, `emit()`, `broadcast()`, `notify()`, `email()`, `crypto`, and the typed `context`. The only differences are inbound identity (no user session — see the table below).
 
@@ -218,6 +218,33 @@ env:
 ```
 
 On deploy, that seeds an unset placeholder row — the installer fills the value per tenant. See `informer-yaml.md` for the full `env:` schema. (The old `PUT /api/apps/{id}` with `defn.env` workflow is gone — that path leaked secrets in plaintext through GET responses.)
+
+## One URL for every customer — the License Manager's relay (`env.<KEY>.relay`)
+
+**2026.2.0+** (I5-13756). Some providers give an OAuth app a single webhook URL for all its customers — Slack's Request URL is one — so a published App can't put each install's `_hook` URL there. When the App's integration connects through a License Manager alias, the License Manager can stand at that URL and forward each delivery to the install that connected it. Declare it on the env key the install's **route secret** goes in:
+
+```yaml
+env:
+  SLACK_SIGNING_SECRET:
+    description: Route secret from the License Manager's relay
+    relay:
+      integration: slack      # required: the integrations: key whose connection registers
+      events: slack/events    # required: webhooks/slack/events.js, which must export POST
+
+integrations:
+  slack:
+    authType: oauth2
+    clientId: lmint_entrinsik_kanban_slack
+    mode: shared              # required
+    # …
+```
+
+- **It works only with a License Manager alias (`clientId: lmint_…`) that Entrinsik staff have set a Relay on.** An App can't turn it on by itself. With any other client id, or an alias with no Relay, nothing registers and the installer fills the key by hand like any other.
+- The integration must be `authType: oauth2` and **`mode: shared`** — one connection, so one route secret. A per-user integration (the default for `oauth2`) fails the deploy.
+- **`events` is required** — there is no default — and must name a `POST` handler under `webhooks/`; a path the App has no handler for fails the deploy. One relay per integration.
+- **On connect**, Informer registers the install with the relay, mints a webhook token named "Relay" for the URL it hands over (it shows in the Webhooks tab), and writes the route secret into the env key. A reconnect reuses the token; disconnecting frees the route. **A relay problem never fails the connection** — no `externalUrl` on the server, a License Manager too old to register routes, an alias with no Relay — the key is left as it was and the server log says why.
+- **Verify with the route secret, never the provider's signing secret**, which stays with the License Manager. The relay signs what it forwards again, in the provider's own format, with the route secret (Slack: `X-Slack-Signature`, `v0=` + HMAC-SHA256 of `v0:<timestamp>:<raw body>`), so the usual `crypto.verifyHmac()` check works with `env.<KEY>` as the key. A relay may also post to sibling paths of `events` — Slack's sends interactions to `slack/interactions` — so give those a handler too.
+- `relay` sits on the env entry, not the integration, so an Informer below 2026.2.0 ignores it and still deploys the App.
 
 ## Project Structure with Webhooks
 
