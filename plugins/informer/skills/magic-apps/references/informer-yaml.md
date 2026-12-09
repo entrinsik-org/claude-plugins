@@ -377,7 +377,7 @@ the user menu (above **Sign out**), and among the pages search finds (under
 **Apps**, by the entry's label or the App's name). Each deploy proposes them;
 **none shows to anyone until a superuser accepts it in Settings > Menus**,
 where it can also be renamed, ordered among every App's entries, or declined.
-A Marketplace install offers the same right after it finishes. Tell the person
+A superuser's Marketplace install (not an update) offers the same once it finishes. Tell the person
 deploying to ask their superuser, or no one will see the entries. (Actions on
 Informer's items are proposed the same way, from a route's `config.action`:
 `server-routes.md` → "Actions on Informer's Items".)
@@ -425,7 +425,9 @@ contributes:
   `{ "appId": …, "entries": [{ "id": …, "proposal": … }] }`. Send the
   `proposal` you read: a deploy that changed the entry since answers `409`
   instead of accepting what nobody saw. Accepting with no `label` fixes the
-  label to the proposed one at that moment; `"label": null` follows it.
+  label to the proposed one at that moment if the entry has none yet; one
+  already named (renamed while it waited, or sent back to waiting by a new
+  `path` or `roles`) keeps its name. `"label": null` follows the proposed one.
 - `GET /api/app-contributions` answers the accepted entries the caller sees
   (`{ user, pages }`).
 - Servers below 2026.2.0 ignore the key, and open a deep link at

@@ -2,7 +2,7 @@
 
 > **Load this reference when:** someone has an Informer **server plugin** (a Node module the server loads at start, exporting `name` and `register(server, opts)`) whose AngularJS code added screens, actions or navigation to Informer, and wants it working on 2026.2.0: "migrate my plugin", "replace the plugin's page", "our plugin adds an action to Reports", `server.client('angularjs')`, `entityAction`, an Administration tile or a navigation entry with the plugin's icon. Covers which jobs become an App and which stay a plugin, what replaces each, `entityAction` → `config.action` field by field, and the steps.
 >
-> **Not in this file:** the action itself (`config.action`, `export const form`, the body, reading the items, the answer) — see `server-routes.md`, Actions on Informer's Items. Menu entries and deep pages (`contributes:`) — see `informer-yaml.md`. A plugin's engine work (datasource types, query languages, flow steps, forms the web client draws) — Informer's developer guide, [Migrating a Plugin's AngularJS UI](https://docs.entrinsik.com/developer/plugin-ui-migration).
+> **Not in this file:** the action itself (`config.action`, `export const form`, the body, reading the items, the answer) — see `server-routes.md`, Actions on Informer's Items. Menu entries and deep pages (`contributes:`) — see `informer-yaml.md`. A plugin's engine work (datasource types, query languages, flow steps, forms the web client draws) — Informer's developer guide, [Migrating a Plugin's AngularJS UI](https://docs.entrinsik.com/developer/plugin-ui-migration) (published with the 2026.2.0 docs; until then, `packages-standalone/docs/docs/plugin-ui-migration.md` in the i5 repo).
 >
 > **Availability:** Informer **2026.2.0+** (I5-13672, I5-13673, I5-13689). There is no capability flag. Below 2026.2.0 the server ignores `config.action` and `contributes:`, so the route deploys as a plain `POST` and no menu shows it; the plugin's AngularJS screens still work there. Declare `requires: { informer: '>=2026.2.0' }` on the App that replaces them.
 
@@ -10,13 +10,13 @@
 
 From 2026.2.0 the web client is React and loads no client code from plugins. `server.client()` is a stub, so whatever a plugin's AngularJS code drew is gone until something replaces it. What replaces it depends on the job:
 
-- **A plugin extends Informer's engine**, the part of the server an App can't reach: a datasource type and its connection form, a query language, a flow step, a job action or job type, an importer, a criteria predicate, a link type, a sign-in domain, a visual, sort options, a dataset builder, a client flag. A plugin's own actions and administration page then serve only what that plugin adds. Informer's developer guide covers these: [Migrating a Plugin's AngularJS UI](https://docs.entrinsik.com/developer/plugin-ui-migration).
+- **A plugin extends Informer's engine**, the part of the server an App can't reach: a datasource type and its connection form, a query language, a flow step, a job action or job type, an importer, a criteria predicate, a link type, a sign-in domain, a visual, sort options and a datasource's list columns and facets, a datasource feature and its settings, a dataset builder, a client flag. A plugin's own actions and administration page then serve only what that plugin adds. Informer's developer guide covers these: [Migrating a Plugin's AngularJS UI](https://docs.entrinsik.com/developer/plugin-ui-migration).
 - **Everything else is an App's job**, and this skill's: an action on Informer's items, a page or a workflow of its own, entries in Informer's menus, and the server routes and data behind them.
 
 | What the plugin did | What the App does | Reference |
 |---|---|---|
 | An action on Datasets, Reports, Ad Hoc Queries, Jobs, Libraries or Datasources it doesn't add (classic `actionsProvider`, or an `entityAction` driver) | A `server/` route with `config.action` | `server-routes.md`, Actions on Informer's Items |
-| An entry in the top navigation or an Administration tile, with its own icon (classic `navProvider.nav`) | Entries in the user menu, under the App's own icon, and in pages search (`contributes:`) | `informer-yaml.md`, `contributes:` |
+| An entry in the top navigation, or an Administration tile for a page about anything but what the plugin adds, with its own icon (classic `navProvider.nav`). A page about what the plugin adds stays in it as an `adminPage` | Entries in the user menu, under the App's own icon, and in pages search (`contributes:`) | `informer-yaml.md`, `contributes:` |
 | A screen or workflow of its own | The App's pages, opened at `/apps/{id}/<path>` | `SKILL.md`, HTML5 Client-Side Routing |
 | Routes and tables for that screen's data | `server/` routes and the App's own database (`migrations/`) | `server-routes.md`, `persistence.md` |
 
