@@ -8,7 +8,7 @@
 
 ## The model in one breath
 
-An **app interface** is a published, versioned contract (`tickets@1`, a partner's `acme/expense@1`) of three things: **operations** (API calls with typed arguments and answers), **links** (pages a person comes to do something on, pre-filled) and **events**. Informer copies the catalog of published interfaces from the License Manager. An App **implements** an interface by mapping each operation to one of its `server/` routes, each link to one of its pages, and each event to one of its public events. Another App **depends on** the interface with a `target: interface` slot, and reaches whichever App a **superuser made the tenant's default** for it in Settings > Default apps. Informer never picks a default: even a lone implementer answers nothing until someone chooses it, so installing a second help desk never changes what a slot reaches.
+An **app interface** is a published, versioned contract (`tickets@1`, a partner's `acme/expense@1`) of four things: **operations** (API calls with typed arguments and answers), **links** (pages a person comes to do something on, pre-filled), **views** (pages another App frames inside its own, **2026.2.0+**, see Plugins and views) and **events**. Informer copies the catalog of published interfaces from the License Manager. An App **implements** an interface by mapping each operation to one of its `server/` routes, each link to one of its pages, and each event to one of its public events. Another App **depends on** the interface with a `target: interface` slot, and reaches whichever App a **superuser made the tenant's default** for it in Settings > Default apps. Informer never picks a default: even a lone implementer answers nothing until someone chooses it, so installing a second help desk never changes what a slot reaches.
 
 Public events stand on their own: any App can mark an event `public: true`, and any App whose `target: app`, `target: pack` or `target: interface` slot reaches it can listen as `<slot>.<event>`.
 
@@ -265,7 +265,7 @@ Each entry is `name@major`, one per major you implement. Entrinsik's interfaces 
 
 The deploy response lists what the App implements. These warnings land in its `partialFailures`.
 
-**Being an implementer is not being the default.** Other Apps' `target: interface` slots reach yours only once a superuser makes it the tenant's default (Settings > Default apps, or the offer Informer GO shows after a Marketplace install). The exceptions: an `all: true` slot reaches yours whenever its identity can read your App, and an interface with `defaultApp: false` takes no default at all, so only `all: true` slots reach it.
+**Being an implementer is not being the default.** Other Apps' `target: interface` slots reach yours only once a superuser makes it the tenant's default (Settings > Default apps, or the offer Informer GO shows after a Marketplace install). The exceptions: an `all: true` slot reaches yours whenever its identity can read your App, a `plugins: true` slot reaches yours once that App's managers add it in Manage › Plugins, and an interface with `defaultApp: false` takes no default at all, so only `all: true` slots reach it.
 
 ### Implementing operations
 
@@ -471,14 +471,17 @@ dependencies:
 **Framing a view, on your page:**
 
 ```javascript
-// [{ id, name, major, views }], in the managers' order; draw a place only for a view an App lists
-const apps = (await window.__INFORMER__.plugins('panels')).filter(app => app.views.includes('panel'));
-const view = window.__INFORMER__.mountView(element, { slot: 'panels', app: apps[0].id, view: 'panel', params: { source: 'dataset', id } });
-view.on('ready', () => { /* drawn: hide your spinner */ });
-view.on('return', values => { /* already checked against the view's returns; an offer: act on it only from the person's click in your page */ });
-view.on('error', err => { /* { code, message, url? }: the mount ended; show it with a retry that mounts again */ });
-view.update({ params });   // throws view_params_invalid (err.problems) once mounted; before the server answers, the mount ends with it instead
-view.destroy();            // when your page stops showing it
+async function showPanel(element, id) {
+    // [{ id, name, major, views }], in the managers' order; draw a place only for a view an App lists
+    const apps = (await window.__INFORMER__.plugins('panels')).filter(app => app.views.includes('panel'));
+    if (!apps.length) return;   // draw no place: always so in dev, without own origins, and until a manager adds an App
+    const view = window.__INFORMER__.mountView(element, { slot: 'panels', app: apps[0].id, view: 'panel', params: { source: 'dataset', id } });
+    view.on('ready', () => { /* drawn: hide your spinner */ });
+    view.on('return', values => { /* already checked against the view's returns; an offer: act on it only from the person's click in your page */ });
+    view.on('error', err => { /* { code, message, url? }: the mount ended; show it with a retry that mounts again */ });
+    view.update({ params });   // throws view_params_invalid (err.problems) once mounted; before the server answers, the mount ends with it instead
+    view.destroy();            // when your page stops showing it
+}
 ```
 
 - Theme and locale default to your page's. Pass `theme` (`{ mode, ...tokens }`) to share more of your look, and `size` (`{ minHeight, maxHeight }`) to narrow the view's height range (never widen it).
@@ -491,10 +494,10 @@ view.destroy();            // when your page stops showing it
 | `origin_mode_required` | The server serves Apps without their own origins (see below) |
 | `view_plugin_unreachable` | The App isn't added to the slot, is in Recently Deleted, implements none of its majors, or the viewer can't open it. Every mount in vite dev |
 | `view_undefined` | The interface defines no such view, or the App maps no page to it |
-| `view_params_invalid` | The params don't fit the view, or a param filling the page path is empty, isn't text, holds a `/`, or is `.` or `..`. `update()` throws it (with `err.problems`) once the view is mounted; params given before the server answered end the mount with it instead |
+| `view_params_invalid` | The params don't fit the view, or a param filling the page path is empty, isn't text, holds a `/`, or is `.` or `..`, or fills the page's first segment with one of Informer's own routes (`api`, `_app`, `_uploads`). `update()` throws it (with `err.problems`) once the view is mounted; params given before the server answered end the mount with it instead |
 | `view_plugin_no_origin` | The plugin has no origin of its own to show the view from |
 | `view_informer_user_required` | The viewer signed in with one of your App's own accounts: views show only to people signed in to Informer |
-| `view_personal_session_required` | The viewer opened your page through a share link or while impersonating someone: views show only to people signed in as themselves |
+| `view_personal_session_required` | The viewer opened your page through a share link, while impersonating someone, or from your App's consent page: views show only to people signed in as themselves |
 | `view_consent_required` | The viewer hasn't yet allowed the plugin's access to Informer, which is never asked inside a frame. `err.url` is the plugin's own page: offer to open it in a new tab, then mount again |
 | `interface_catalog_unavailable` | The server has no copy of the interface catalog yet: offer a retry |
 | `view_timeout` | The view's page didn't call `ready()` within 10 s |
@@ -564,7 +567,7 @@ The routes behind it, superuser only, for scripted setup:
 - `target: interface` **fails the deploy** (`400 … target "interface" is not a registered entity type`).
 - `public: true` on an event is stored and ignored: deploy keeps `events:` as written, and the event never leaves its App. The key is harmless on an App that must still deploy to older servers.
 - An `automations:` entry with `on` and no `interval` is skipped (logged, never called); `implements:` and `config.implements` do nothing; `handoff()` / `handoffReturn()` don't exist on the page, nor do `plugins()`, `mountView()` and `view`.
-- Fallback: a `target: app` or `target: pack` slot calling the other App's `api: 'public'` routes (`app-api.md`), and polling for changes from an `interval` automation instead of listening for events.
+- Fallback: a `target: app` or `target: pack` slot calling the other App's `api: 'public'` routes (`app-api.md`), and polling for changes from an `interval` automation instead of listening for events. In place of a view, link to the other App's page in a new tab: nothing frames it.
 
 ## Gotchas
 
