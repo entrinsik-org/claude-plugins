@@ -1,10 +1,10 @@
 # Server-Side Routes
 
-> **Load this reference when:** writing handler files under `server/`, working with the V8 sandbox helpers (`query`, `transaction`, `fetch` and its base64 envelope for binary responses, `respond`, `notify`, `email`, `log`, `crypto`, `jwt`, `accounts`, the base64/markdown/extractText globals), reading `request` (including `request.app` for the App's own addresses), configuring per-handler `timeout`, `roles` or `crossSite`, wiring frontend calls to `/api/...`, or sending push notifications and helping users opt in (`notify()`, `notifications:` in `informer.yaml`, `window.__INFORMER__.notifications`, an app service worker's `importScripts('/_app/push-sw.js')`).
+> **Load this reference when:** writing handler files under `server/`, working with the V8 sandbox helpers (`query`, `transaction`, `fetch` and its base64 envelope for binary responses, `respond`, `notify`, `email`, `log`, `crypto`, `jwt`, `accounts`, the base64/markdown/extractText globals, the standard web globals such as `URL`, `URLSearchParams`, timers and `TextEncoder`), reading `request` (including `request.app` for the App's own addresses), configuring per-handler `timeout`, `roles` or `crossSite`, wiring frontend calls to `/api/...`, or sending push notifications and helping users opt in (`notify()`, `notifications:` in `informer.yaml`, `window.__INFORMER__.notifications`, an app service worker's `importScripts('/_app/push-sw.js')`).
 >
 > **Not in this file:** public token-gated webhook endpoints — see `webhooks.md`. Agent tool handlers — see `agents.md` (they share the same sandbox, so this file is the authoritative sandbox reference). Live broadcast to open pages (`broadcast()`, `channels/` handlers, the page-side `channel()` API) — see `channels.md`. The typed dep proxy (`context.<slot>.<method>()`) — see SKILL.md "Accessing Your Dependencies". Commands people run from a terminal (`cli/`, `reply()`, `follow()`, `client`) — see `cli.md`. Caching `GET` responses with `config.cache` (`ETag` / `304`, `ttl`, `tables`, CDN `edge`) — see `response-cache.md`. Signing and checking tokens in depth (`jwt`, `keys:`, the JWKS), outside sign-ins (`accounts.*`), forms other sites post (`config.crossSite`), allowed sites — see `app-standards.md`.
 >
-> **Availability:** `server/` routes ship in every App release (2026.1.0+), so there is nothing to detect for the folder itself. Later additions carry their floor inline: bare `/api/{path}` routes and origin mode **2026.1.2+**, the `platform` descriptor **2026.1.4+** (absent below it, so read `platform?.version` / `platform?.capabilities`), and `notify()` reaching the installed app, `jwt`, `accounts` and `config.crossSite` **2026.2.0+**. Below a floor, follow that section's fallback.
+> **Availability:** `server/` routes ship in every App release (2026.1.0+), so there is nothing to detect for the folder itself. Later additions carry their floor inline: bare `/api/{path}` routes and origin mode **2026.1.2+**, the `platform` descriptor **2026.1.4+** (absent below it, so read `platform?.version` / `platform?.capabilities`), and `notify()` reaching the installed app, `jwt`, `accounts`, `config.crossSite` and the standard web globals (`URL`, timers, `TextEncoder`, …) **2026.2.0+**. Below a floor, follow that section's fallback.
 
 Apps can include **server-side JavaScript handlers** that run on the Informer server in sandboxed V8 isolates. These handlers have direct access to the app's Postgres workspace and can make authenticated API calls — ideal for business logic, data transformations, webhooks, or anything that shouldn't run in the browser.
 
@@ -73,7 +73,7 @@ Each handler function receives a single context object with these properties:
 | `embed` | `async (useCase, text) => { embedding, revision }` | Query-time vector from the platform embedding model, scoped to a declared `embeddings/` use case (unknown names throw). Returns an object, not a bare array: `revision` is the stamp the pump writes beside every stored vector, and a search must filter on it as well as ordering by distance, or a repointed model silently returns near-random neighbours. Bounded — 100k characters per call, 100 calls per invocation, refused on an exhausted compute budget. Always a function where the server has it and throws when the app type lacks the capability, so feature-detect on `platform?.capabilities?.embeddings`. See `embeddings.md`. **2026.1.4+** |
 | `notify` | `async (username, message) => { id, subscribed }` | Enqueue a push notification. On an origin-mode server it goes to the recipient's installed copy of this App (a PWA with notifications turned on); otherwise to their Informer GO phones. `subscribed: false` means they have nowhere to receive it. See [Using `notify()`](#using-notify). **2026.2.0+** for the installed-App delivery and `subscribed` |
 | `email` | `async (to, message) => { id }` | Enqueue an email for delivery via the tenant's mail transport. See [Using `email()`](#using-email). |
-| `crypto` | `object` | Cryptographic helpers (all async): `hmac`, `hash`, `randomUUID`, `randomBytes`, `timingSafeEqual`, `verifyHmac`, `encrypt`/`decrypt` (AES-256-GCM), `verify`. See [Using `crypto`](#using-crypto). |
+| `crypto` | `object` | Cryptographic helpers (async): `hmac`, `hash`, `randomUUID`, `randomBytes`, `timingSafeEqual`, `verifyHmac`, `encrypt`/`decrypt` (AES-256-GCM), `verify`. **2026.2.0+**: `randomUUID` is synchronous, `getRandomValues` joins it, and the same object is the global `crypto`. See [Using `crypto`](#using-crypto). |
 | `jwt` | `object` | Signed tokens (all async): `sign(keyName, claims, options?)` with one of the App's own `keys:` — the private half never enters the isolate — and `verify(token, { keys, issuer?, audience?, … })` / `decode(token)` for tokens others sign (asymmetric algorithms only, no network: hand it the signer's key set). Failures throw with a stable `err.code` (`jwt_expired`, `jwt_bad_signature`, …). Also in webhooks, agent tools, channel handlers and channel actors. See `app-standards.md`. **2026.2.0+** (absent below it) |
 | `accounts` | `object` | An outside sign-in's state (all async): `beginSignIn({ data? })` → `{ state, nonce }`, `finishSignIn(state)` → `{ nonce, data }` once, to the browser that began it, else `null`. Signs nobody in. Only while answering a browser's request on the App's own origin, before the handler responds; otherwise throws `accounts_no_browser`. Server routes and webhooks only (a webhook always throws `accounts_no_browser`). See `app-standards.md`. **2026.2.0+**, origin mode |
 | `log` | `function` | Structured logging. `log(message, data?)` or `log.info()`/`log.warn()`/`log.error()`/`log.debug()`. Writes to `app_log`. See [Using `log()`](#using-log). |
@@ -96,6 +96,25 @@ The following are callable **by name** inside the V8 isolate. `markdown` and `ex
 | `base64UrlDecode` | `async (encoded) => string` | Decode base64url to UTF-8 (Gmail API payloads, JWT segments). |
 | `base64UrlEncode` | `async (string) => string` | Encode UTF-8 string to base64url. |
 | `atob` / `btoa` | `(string) => string` | Standard Web APIs. Use `base64*` variants above for non-ASCII. |
+
+**Web standard globals (2026.2.0+):**
+
+Handlers have the standard web globals on `globalThis`, as in a browser, and within the limits below they answer what Node answers. The same set is there in webhooks, agent tools, `mcp/` tools, channel handlers and actors, and at the top level of a handler's file. Below 2026.2.0 none of them exists and each throws a `ReferenceError` (inside a `try` it fails silently): take addresses apart with a regex or string methods, build query strings with `encodeURIComponent`, and use `config.actor.tick` or a scheduled automation for anything on a clock. No capability flag marks them; gate on the target version (`requires: { informer: '>=2026.2.0' }`).
+
+| Global | Notes |
+|--------|-------|
+| `URL`, `URLSearchParams` | WHATWG parsing, `URL.canParse()`, the property setters. The handler's `fetch` takes a `URL` and uses only its path and query, since it always calls this Informer server. A URL over 2,097,152 characters (percent-encoded) throws a `TypeError`. |
+| `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask` | Timers end with the run — see below. |
+| `TextEncoder`, `TextDecoder` | UTF-8 only (another label throws a `RangeError`); the decoder takes `fatal`, `ignoreBOM` and `stream`. |
+| `structuredClone` | Plain data, `Date`, `RegExp`, `Map`, `Set`, `ArrayBuffer`, typed arrays, errors, cycles. A function throws a `DataCloneError`. |
+| `AbortController`, `AbortSignal` | With `AbortSignal.abort()`, `.timeout()` and `.any()`. Pass `signal` to the handler's `fetch` to stop waiting for its answer. |
+| `Headers` | As the `headers` of a returned response or of `respond()`; several `Set-Cookie` values all reach the browser. Latin-1 values only. The handler's `fetch` accepts one but, as with a plain object, does not send it. |
+| `Event`, `EventTarget`, `DOMException` | For code that listens and dispatches. |
+| `crypto.randomUUID()`, `crypto.getRandomValues(typedArray)` | Synchronous, from the server's secure generator; `getRandomValues` fills at most 65,536 bytes per call. The global `crypto` is the handler argument's `crypto`. |
+
+Not there: Node's globals (`Buffer`, `process`, `global`, `setImmediate`), `Blob`, `File`, `FormData`, `Request`, `Response`, the stream classes, `performance`, `navigator`, `URLPattern`, `crypto.subtle`, `WebSocket`, `MessageChannel`. `npm run dev` runs handlers in Node, where all of these exist; plugin **2.16.0+** warns, naming the file, when a handler uses one.
+
+**Timers end with the run.** When the handler returns, throws or hits `config.timeout`, every pending timeout and interval is cleared, so a callback never runs after the handler settles. A pending timer does not keep the handler alive: to wait, `await new Promise(r => setTimeout(r, 500))`. After `respond()` the handler is still running, so its timers still fire until it returns. A timer set at a file's top level waits for the handler to start. An error thrown in a timer, microtask or listener goes to the App's log (the first 10 per run) and does not fail the request. In a channel actor timers run during a call (`send()`, a join, a `tick()`) and end with it; `config.actor.tick` is still the steady clock. Under `npm run dev` a timer left pending still fires after the handler returns, so code that relies on that works locally and not once deployed.
 
 **`request` object:**
 
@@ -338,10 +357,10 @@ body: JSON.stringify({ query: { match_all: {} } })
 body: { query: { match_all: {} } }
 ```
 
-**3. Don't `new URL(request.url)`.** `request.url` is undefined in the sandbox (the request carries `method`, `path`, `headers`, `body`, `params`, `query`, `roles`, `apiKey`, `user` and `app`; webhooks add `rawBody`), and the isolate has no `URL` class either, so `new URL(...)` throws a `ReferenceError` on any input. The fields you'd extract are already parsed:
+**3. Don't `new URL(request.url)`.** `request.url` is undefined in the sandbox (the request carries `method`, `path`, `headers`, `body`, `params`, `query`, `roles`, `apiKey`, `user` and `app`; webhooks add `rawBody`), so `new URL(request.url)` throws: a `TypeError` on 2026.2.0+, where `URL` exists, and a `ReferenceError` below it, where the isolate has no `URL` at all. The fields you'd extract are already parsed:
 
 ```javascript
-// WRONG — request.url is undefined, and URL is not defined in the isolate
+// WRONG — request.url is undefined (and below 2026.2.0 so is URL)
 const url = new URL(request.url);
 const status = url.searchParams.get('status');
 
@@ -350,7 +369,7 @@ const status = request.query.status;
 const orderId = request.params.id;
 ```
 
-For the App's own address, read `request.app.origin` (`null` in path mode) or `request.app.apiUrl` (both **2026.1.4+**) — not `request.app.baseUrl`, which is on the Informer origin even in origin mode. To split another absolute URL you hold (a HAL `_links.self.href`), use a pattern: `/^(https?:\/\/[^/?#]+)/i.exec(url)?.[1]` gives the origin. A `try { new URL(...) } catch` fallback hides the `ReferenceError` and silently takes the fallback every time.
+For the App's own address, read `request.app.origin` (`null` in path mode) or `request.app.apiUrl` (both **2026.1.4+**) — not `request.app.baseUrl`, which is on the Informer origin even in origin mode. To split another absolute URL you hold (a HAL `_links.self.href`), use `new URL(href).origin` on **2026.2.0+**; below it use a pattern, `/^(https?:\/\/[^/?#]+)/i.exec(url)?.[1]`, because a `try { new URL(...) } catch` fallback there hides the `ReferenceError` and silently takes the fallback every time.
 
 **4. Plain-text upstream responses break the dev `apiFetch` body parser.** In dev mode, the Vite plugin's `apiFetch` reads the upstream body with `resp.json()` first and only falls back to `resp.text()` on failure — but `resp.json()` already consumes the stream, so the fallback throws "Body already read" and the call appears to fail silently. If you're proxying through an upstream that returns `text/plain`, parse it in the handler and return JSON, rather than passing the raw body through.
 
@@ -621,13 +640,14 @@ const { ids, queued } = await email([
 
 ## Using `crypto`
 
-Host-backed cryptographic helpers, available in server routes, webhooks, and agent tools alike. **Every method is async** — `await` them.
+Host-backed cryptographic helpers, available in server routes, webhooks, and agent tools alike. **Every method is async** — `await` them — except, on **2026.2.0+**, `randomUUID` and `getRandomValues`, which are synchronous (an `await` in front of `randomUUID` still works). From 2026.2.0 the same object is also the global `crypto`.
 
 | Method | Description |
 |--------|-------------|
 | `crypto.hmac(algorithm, key, data, encoding?='hex')` | HMAC digest |
 | `crypto.hash(algorithm, data, encoding?='hex')` | Plain digest (e.g. `sha256`) |
-| `crypto.randomUUID()` | RFC 4122 v4 UUID |
+| `crypto.randomUUID()` | RFC 4122 v4 UUID (synchronous on **2026.2.0+**) |
+| `crypto.getRandomValues(typedArray)` | Fills an integer typed array with secure random values and returns it, synchronously, at most 65,536 bytes per call. **2026.2.0+** |
 | `crypto.randomBytes(length, encoding?='hex')` | Random bytes (length capped at 1024; lengths ≤ 0 are silently clamped to 1) |
 | `crypto.timingSafeEqual(a, b)` | Constant-time compare; `false` on length mismatch. **Throws on `null`/`undefined` inputs** — guard missing headers with `\|\| ''`. Use instead of `===` for secrets/signatures. |
 | `crypto.verifyHmac(algorithm, key, data, signature, encoding?='hex')` | Compute HMAC + constant-time compare → boolean. The safe way to verify webhook signatures. **Throws on a `null`/`undefined` signature** — guard a missing header with `\|\| ''`. |
@@ -637,7 +657,7 @@ Host-backed cryptographic helpers, available in server routes, webhooks, and age
 
 ```javascript
 const sig = await crypto.hmac('sha256', secret, payload, 'hex');
-const id = await crypto.randomUUID();
+const id = await crypto.randomUUID(); // the await is needed below 2026.2.0 only
 const ok = await crypto.verifyHmac('sha256', secret, request.rawBody, header);
 const token = await crypto.encrypt(JSON.stringify({ userId: 7 }), env.APP_SECRET);
 const { userId } = JSON.parse(await crypto.decrypt(token, env.APP_SECRET));
@@ -682,7 +702,8 @@ Server handlers run in a sandboxed V8 isolate. This means:
 - **No network access** — all external calls must go through `fetch()` (which enforces the whitelist)
 - **`jwt` and `accounts` are host-backed** (**2026.2.0+**, async) — `jwt.sign` signs with an App key whose private half stays on the server; `jwt.verify` / `jwt.decode` check and read tokens against keys you hand over and reach no network, so fetch a signer's key set through an Integration or slot. `accounts.beginSignIn` / `finishSignIn` bind a sign-in's state to the requesting browser with a cookie and work only before the handler responds. Errors carry a stable `err.code`. See `app-standards.md`.
 - **No filesystem** — use `query()` for persistence (a `cli/` command in a session reaches the person's own folders through `client.files` — `cli.md`)
-- **No `URL` or `URLSearchParams`** — the isolate has JavaScript's built-ins, not the browser's or Node's web APIs, so `new URL(...)` throws a `ReferenceError` (inside a `try` it fails silently). Take addresses apart with a regex or string methods, and build query strings with `encodeURIComponent`. There is no `request.url` either; read `request.path` / `request.query` / `request.params`, and `request.app` for the App's own addresses.
+- **Standard web globals from 2026.2.0** — `URL`, `URLSearchParams`, timers, `TextEncoder` / `TextDecoder`, `structuredClone`, `AbortController`, `Headers`, `Event` / `EventTarget` and `crypto.getRandomValues` (see **Web standard globals** under [Handler Structure](#handler-structure)). **Below 2026.2.0 there are none**: the isolate has JavaScript's built-ins only, so `new URL(...)` throws a `ReferenceError` (inside a `try` it fails silently); take addresses apart with a regex or string methods and build query strings with `encodeURIComponent`. On every version there is no `request.url`; read `request.path` / `request.query` / `request.params`, and `request.app` for the App's own addresses.
+- **Timers end with the run** (**2026.2.0+**) — a timeout or interval still pending when the handler settles is cleared, never fired, and a pending one does not keep the handler alive. Below 2026.2.0 there are no timers.
 - **`fetch()` returns binary as a base64 envelope** — a response under 400 that isn't JSON, `text/*` or an event stream (SVG and `.wasm` included) arrives as `{ status, body, encoding: 'base64', contentType, headers }`; an empty one has no `encoding`. Forward it as-is, or decode bytes with `atob()` + `charCodeAt` (never `base64Decode()`, which returns UTF-8 text). See pitfall 5 under [Using `fetch()`](#using-fetch).
 - **Files and large data bypass the isolate** — `uploads` / `downloads` handles move bytes host-side (staging store ↔ Postgres ↔ browser); only `text()` / `json()` / `base64()` / `extractText()` bring bytes in, capped at 10 MB. A handle as `context.<slot>.request()` `data` / `form`, or `into`, moves bytes between the staging store and an integration host-side too. See `streams.md`.
 - **`load()` and `schedule()` hand work to the host** — a load is a task outside the isolate, so the route returns `{ id, status: 'queued' }` at once and its timeout does not bound the load. `schedule()` timers live in the server process and are lost on restart, so a minute-cron automation stays the durable sweeper. Below 2026.2.0 neither is in the bag. See `warehouse-etl.md`.
