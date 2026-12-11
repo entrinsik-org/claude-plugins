@@ -89,7 +89,7 @@ if (hasAbout) {
 }
 ```
 
-- `meta.open(tab)` opens `/_app` in one window per App (`informer-app-about:<appId>`), so a second click brings it forward. A blocked popup sends the App's own window there instead.
+- `meta.open(tab)` opens `/_app` in one window per App (`informer-app-about:<appId>`), so a second click brings it forward. A blocked popup sends the App's own window there instead. A tab this viewer doesn't have opens the first one, so a Help link takes the `support` item below rather than `meta.open('support')`: an App that sets `meta.support` has no Support tab.
 - `links()` fetches `/_app/menu` once; a failed fetch rejects and the next call tries again. Each item is `{ id, label, href }` plus `window` / `windowName` (open in a window of its own), `external` (leaves the App's origin) and `action` / `method` (`signout` is a `POST` to `href`; `install` opens the install page). `labels` (`about`, `docs`, `signedInAs`) is in the viewer's language; `signedInAs` is `null` with no viewer or no name. `app` is `null` for an App account (an App with its own sign-in) and for someone with no session, so guard any read of `app.name`.
 - The server leaves out what this viewer can't use, so render the items as they come, or pick one by `id` and hide your link when it is missing. An App account gets only `signout`, and someone with no session only `signin`. For an Informer user who can see the App (a share link's visitor too):
 
@@ -97,7 +97,7 @@ if (hasAbout) {
   |---|---|
   | `manage`, `database` | they can manage the App (`database` for an App with a database of its own); both open on Informer's own origin |
   | `docs` | the App has something to show on `/_app`: `docs.html` or `meta.docs`, an API, MCP tools or CLI commands. Its `href` is `/_app` |
-  | `support` | `meta.support` is set (`external`), or a Marketplace install has the Support tab (`/_app#support`) |
+  | `support` | `meta.support` is set (`external`), or a Marketplace install has the Support tab (`/_app#support`; not for a share link's visitor, and only while the tenant's Marketplace is on) |
   | `keys` | they can reach the App's API keys |
   | `openInInformer`, `install`, `signout` | always |
 - `meta.hotkey()` is the key as this OS spells it (`⌥⇧I` on a Mac), `null` when the manifest turns it off.
@@ -107,7 +107,7 @@ The `meta:` block in `informer.yaml` fills them in. A value of the wrong shape i
 ```yaml
 meta:
   docs: https://example.com/guide     # http(s): the Guide tab links here when the docs live elsewhere
-  support: mailto:help@example.com    # http(s) or mailto: Help & support beside the name on /_app (in place of its Support tab), in links(), and the installed app's shortcut
+  support: mailto:help@example.com    # http(s) or mailto: Help & support beside the name on /_app (on a Marketplace install, in place of its Support tab), in links(), and the installed app's shortcut
   hotkey: mod+shift+h                 # or false / off / none; then link to meta.open() from the App's own UI
 ```
 
