@@ -1,14 +1,14 @@
 # App Interfaces — public events, `implements:`, `target: interface`, handoffs
 
-> **Load this reference when:** one App should react to another App's events ("when a ticket closes in Kanban, do X", `public: true` on an event, `on: <slot>.<event>`); an App should work with *whichever* App the tenant uses for a job instead of one named App ("file a ticket in their help desk, whatever it is"); implementing a shared interface such as `tickets@1` (`implements:` in informer.yaml, `config.implements` on a route, mapping links to pages); depending on one (`target: interface`, `interface: [tickets@2, tickets@1]`, `all: true`, `major()`, the `unset` / `gap` / `none` / `several` states, `interface_route_not_public`, `interface_operation_unsupported`); sending the person to the tenant's App pre-filled (`__INFORMER__.handoff()`, `returnTo`, `handoffReturn()`); starting a route from an event (`automations:` with `on`); Settings > Default apps and the `/api/app-defaults` and `/api/app-interfaces` routes; typed interface slots in dev.
+> **Load this reference when:** one App should react to another App's events ("when a ticket closes in Kanban, do X", `public: true` on an event, `on: <slot>.<event>`); an App should work with *whichever* App the tenant uses for a job instead of one named App ("file a ticket in their help desk, whatever it is"); implementing a shared interface such as `tickets@1` (`implements:` in informer.yaml, `config.implements` on a route, mapping links to pages); depending on one (`target: interface`, `interface: [tickets@2, tickets@1]`, `all: true`, `major()`, the `unset` / `gap` / `none` / `several` states, `interface_route_not_public`, `interface_operation_unsupported`); sending the person to the tenant's App pre-filled (`__INFORMER__.handoff()`, `returnTo`, `handoffReturn()`); other Apps on an App's pages chosen by its managers (`plugins: true`, Manage › Plugins, `__INFORMER__.plugins()`, `mountView()`, `view_consent_required`) and implementing a view (`views:` under `implements:`, `__INFORMER__.view`); starting a route from an event (`automations:` with `on`); Settings > Default apps and the `/api/app-defaults` and `/api/app-interfaces` routes; typed interface slots in dev.
 >
 > **Not in this file:** `target: app` / `target: pack` slots and fetching a target's `openapi.json` — see `app-api.md` and the **marketplace-publishing** skill. Agents themselves (`agents:`, `tools/`, `emit()`) — see `agents.md`. The handler bag (`query`, `emit`, `request`) — see `server-routes.md`. The `channels:` relay block — see `channels.md`. Embedding use cases' `on` — see `embeddings.md`. Publishing a pack that implements an interface, and publishing an interface of your own — see the **marketplace-publishing** skill.
 >
-> **Availability:** Informer **2026.2.0+** (I5-13119 public events, I5-13121 `implements:`, I5-13122 `target: interface` and Default apps, I5-13123 operations, I5-13124 handoffs). There is no `platform.capabilities` flag for any of it: state the floor with `requires: { informer: '>=2026.2.0' }`, and tooling can probe `GET /api/app-interfaces`, which older servers don't serve. Interface definitions come from the License Manager's catalog, so an installation that has never reached it (a new or unactivated one) has no catalog: deploy warns once and checks nothing, handoffs answer `503 interface_catalog_unavailable`, and Default apps says the catalog hasn't loaded. Typed interface slots and the dev `handoff()` stubs need `@entrinsik/vite-plugin-informer` **2.15.0+**; the dev server does not call interface slots at all (see Local development). Below 2026.2.0, see the last section.
+> **Availability:** Informer **2026.2.0+** (I5-13119 public events, I5-13121 `implements:`, I5-13122 `target: interface` and Default apps, I5-13123 operations, I5-13124 handoffs, I5-13684 / I5-13686 / I5-13687 plugins and views; views also need Apps on their own origins). Detect it with `platform?.capabilities?.interfaceDependencies` (`true` on 2026.2.0+, `false` under `npm run dev`, absent below), state the floor with `requires: { informer: '>=2026.2.0' }`, and tooling can probe `GET /api/app-interfaces`, which older servers don't serve. Interface definitions come from the License Manager's catalog, so an installation that has never reached it (a new or unactivated one) has no catalog: deploy warns once and checks nothing, handoffs answer `503 interface_catalog_unavailable`, and Default apps says the catalog hasn't loaded. Typed interface slots and the dev `handoff()` stubs need `@entrinsik/vite-plugin-informer` **2.15.0+**; the dev server does not call interface slots at all (see Local development). Below 2026.2.0, see the last section.
 
 ## The model in one breath
 
-An **app interface** is a published, versioned contract (`tickets@1`, a partner's `acme/expense@1`) of three things: **operations** (API calls with typed arguments and answers), **links** (pages a person comes to do something on, pre-filled) and **events**. Informer copies the catalog of published interfaces from the License Manager. An App **implements** an interface by mapping each operation to one of its `server/` routes, each link to one of its pages, and each event to one of its public events. Another App **depends on** the interface with a `target: interface` slot, and reaches whichever App a **superuser made the tenant's default** for it in Settings > Default apps. Informer never picks a default: even a lone implementer answers nothing until someone chooses it, so installing a second help desk never changes what a slot reaches.
+An **app interface** is a published, versioned contract (`tickets@1`, a partner's `acme/expense@1`) of four things: **operations** (API calls with typed arguments and answers), **links** (pages a person comes to do something on, pre-filled), **views** (pages another App frames inside its own, **2026.2.0+**, see Plugins and views) and **events**. Informer copies the catalog of published interfaces from the License Manager. An App **implements** an interface by mapping each operation to one of its `server/` routes, each link to one of its pages, and each event to one of its public events. Another App **depends on** the interface with a `target: interface` slot, and reaches whichever App a **superuser made the tenant's default** for it in Settings > Default apps. Informer never picks a default: even a lone implementer answers nothing until someone chooses it, so installing a second help desk never changes what a slot reaches.
 
 Public events stand on their own: any App can mark an event `public: true`, and any App whose `target: app`, `target: pack` or `target: interface` slot reaches it can listen as `<slot>.<event>`.
 
@@ -21,6 +21,8 @@ Public events stand on their own: any App can mark an event `public: true`, and 
 | To call whichever App the tenant uses | `target: interface` slot | [Depending on an interface](#depending-on-an-interface) |
 | To work with every implementer at once | `target: interface` + `all: true` | [Reaching every implementer](#reaching-every-implementer-all-true) |
 | To send the person to that App, pre-filled | `__INFORMER__.handoff({ link, params })` | [Handoffs](#handoffs) |
+| Other Apps on your pages, chosen by your App's managers | `target: interface` + `plugins: true`, `__INFORMER__.mountView()` | [Plugins and views](#plugins-and-views) |
+| Your page inside another App's (a panel, a tab) | `implements: { <ref>: { views: { <view>: <path> } } }`, `__INFORMER__.view` | [Implementing a view](#implementing-a-view) |
 
 ## Worked example: a help desk and a project planner
 
@@ -263,7 +265,7 @@ Each entry is `name@major`, one per major you implement. Entrinsik's interfaces 
 
 The deploy response lists what the App implements. These warnings land in its `partialFailures`.
 
-**Being an implementer is not being the default.** Other Apps' `target: interface` slots reach yours only once a superuser makes it the tenant's default (Settings > Default apps, or the offer Informer GO shows after a Marketplace install). The exceptions: an `all: true` slot reaches yours whenever its identity can read your App, and an interface with `defaultApp: false` takes no default at all, so only `all: true` slots reach it.
+**Being an implementer is not being the default.** Other Apps' `target: interface` slots reach yours only once a superuser makes it the tenant's default (Settings > Default apps, or the offer Informer GO shows after a Marketplace install). The exceptions: an `all: true` slot reaches yours whenever its identity can read your App, a `plugins: true` slot reaches yours once that App's managers add it in Manage › Plugins, and an interface with `defaultApp: false` takes no default at all, so only `all: true` slots reach it.
 
 ### Implementing operations
 
@@ -450,6 +452,95 @@ await window.__INFORMER__.handoff({ link: 'tickets@1.create', params: { subject:
 
 Server-side, an `all: true` handle's `link(name, params)` builds the same link for a page to follow. The underlying route is `GET /_app/handoff/{interface}.{link}[/{app}]` on the calling App's origin (`/api/apps/{id}/view/_app/handoff/…` in path mode); a navigation redirects, `Accept: application/json` answers `{ appId, naturalId, path, query, url }`. `GET /api/app-handoffs/{interface}.{link}` (`inf:app-handoff`) also exists, for Informer GO; nothing in GO calls it yet.
 
+## Plugins and views
+
+**2026.2.0+** (I5-13684, I5-13686, I5-13687). An interface may define **views**: a page one App frames inside another's, with the `params` it takes, the `returns` it may send back, and a height range (`size`). A slot with `plugins: true` reaches no default: your App's managers choose the Apps it holds, and their order, in **Manage › Plugins**, from the installed Apps that implement one of its majors and that they can open. Installing such an App from the Marketplace also offers it to each slot it fits. Query Designer is the first host (`results-panel@1`, a tab per plugin beside a query's or Dataset's results), and the kitchen sink's Top values panel is the sample plugin.
+
+```yaml
+# informer.yaml
+dependencies:
+  panels:
+    target: interface
+    interface: results-panel@1
+    plugins: true
+    description: Panels beside a query's results   # shown in Manage › Plugins and the install offer
+```
+
+`plugins: true` and `all: true` never go together (the deploy refuses it). Server-side, the slot answers `list()` / `get(id)` as an `all: true` slot does, over the Apps added instead of every implementer, and each handle also carries `views`. The slot hears the interface's public events from every App added that your App's owner can read.
+
+**Framing a view, on your page:**
+
+```javascript
+async function showPanel(element, id) {
+    // [{ id, name, major, views }], in the managers' order; draw a place only for a view an App lists
+    const apps = (await window.__INFORMER__.plugins('panels')).filter(app => app.views.includes('panel'));
+    if (!apps.length) return;   // draw no place: always so in dev, without own origins, and until a manager adds an App
+    const view = window.__INFORMER__.mountView(element, { slot: 'panels', app: apps[0].id, view: 'panel', params: { source: 'dataset', id } });
+    view.on('ready', () => { /* drawn: hide your spinner */ });
+    view.on('return', values => { /* already checked against the view's returns; an offer: act on it only from the person's click in your page */ });
+    view.on('error', err => { /* { code, message, url? }: the mount ended; show it with a retry that mounts again */ });
+    view.update({ params });   // throws view_params_invalid (err.problems) once mounted; before the server answers, the mount ends with it instead
+    view.destroy();            // when your page stops showing it
+}
+```
+
+- Theme and locale default to your page's. Pass `theme` (`{ mode, ...tokens }`) to share more of your look, and `size` (`{ minHeight, maxHeight }`) to narrow the view's height range (never widen it).
+- Each direction is checked against the interface: params against the view's `params` before they are sent, returned values against its `returns` (a value that doesn't fit is dropped, with a console warning).
+- The frame is as wide as `element`, borderless, and follows the view's height within its range. Draw it edge to edge: the view pads itself.
+- The runtime draws no text of its own: what the person reads around the frame (loading, the error, Try again) is yours.
+
+| `err.code` | Why |
+|---|---|
+| `origin_mode_required` | The server serves Apps without their own origins (see below) |
+| `view_plugin_unreachable` | The App isn't added to the slot, is in Recently Deleted, implements none of its majors, or the viewer can't open it. Every mount in vite dev |
+| `view_undefined` | The interface defines no such view, or the App maps no page to it |
+| `view_params_invalid` | The params don't fit the view, or a param filling the page path is empty, isn't text, holds a `/`, or is `.` or `..`, or fills the page's first segment with one of Informer's own routes (`api`, `_app`, `_uploads`). `update()` throws it (with `err.problems`) once the view is mounted; params given before the server answered end the mount with it instead |
+| `view_plugin_no_origin` | The plugin has no origin of its own to show the view from |
+| `view_informer_user_required` | The viewer signed in with one of your App's own accounts: views show only to people signed in to Informer |
+| `view_personal_session_required` | The viewer opened your page through a share link, while impersonating someone, or from your App's consent page: views show only to people signed in as themselves |
+| `view_consent_required` | The viewer hasn't yet allowed the plugin's access to Informer, which is never asked inside a frame. `err.url` is the plugin's own page: offer to open it in a new tab, then mount again |
+| `interface_catalog_unavailable` | The server has no copy of the interface catalog yet: offer a retry |
+| `view_timeout` | The view's page didn't call `ready()` within 10 s |
+| `view_error` | The view called `error(message)` |
+| `request_failed` | The server refused without a code, such as for a viewer whose session ended |
+| `view_slot_unknown` | Your App declares no such dependency |
+| `view_slot_not_plugins` | The dependency isn't a plugins slot |
+| `view_external_url_required` | The server's `externalUrl` isn't set, so there is no Informer address to open the plugin from |
+
+The mount sends `params` as JSON in the frame's query string, at most 8000 characters: pass ids the view can look up, not a whole result set.
+
+**Views need Apps on their own origins** (`app.appsBaseUrl`). On a server without them, `plugins()` still lists the Apps added but every `views` is `[]`, so a host that draws a place per listed view draws none; every mount ends with `origin_mode_required`, and deploy warns `interface_plugins_views_need_origin_mode`. Server-side calls through the slot work in either mode.
+
+### Implementing a view
+
+Map each view to the page it shows under `implements:`. Each `:name` is a whole segment (`/panel/:id`, never `/panel-:id`) and fills from the params. Deploy refuses a page under Informer's own routes (`/api`, `/_`, `/-`, `/_app`, `/_uploads`, `/_downloads`, `/_automations`):
+
+```yaml
+implements:
+  results-panel@1:
+    views:
+      panel: /panel
+```
+
+```javascript
+const view = window.__INFORMER__.view;
+view.on('init', ({ params, theme, locale }) => { /* draw */ });   // each on() replays the latest value; init comes only after ready()
+view.on('params', params => { /* the host's filter changed */ });
+view.on('theme', theme => { /* theme.mode at least */ });
+if (!view.ready()) { /* not framed: opened on its own */ }        // ready() asks the host for init and reports your height as it changes
+valueButton.onclick = () => view.return({ addFilter: { field, values: [value] } });   // throws view_return_invalid when it doesn't fit returns, view_not_shown before init
+view.error('This Dataset has no fields to profile');              // the host ends the mount
+```
+
+- Call `view.return()` from the person's click, never on a timer or in answer to `params`. A return is an offer the host shows: Query Designer shows a returned filter as an Add filter button above the view and adds it only when the person clicks that, a newer return replaces the offer, and it offers only a field of the results with at most 100 values.
+- A view is drawn inside the host's page: fit the view's height range, follow the host's theme, and pad your page as you would a full one (the host draws the frame edge to edge).
+- The frame can't navigate the top window, so open any other page in a new tab.
+- `ready({ autoResize: false })` plus `view.resize(height)` for a page whose body is sized to the viewport (such a body never shrinks).
+- Only the hosts that added your App, among those the viewer can open, may frame the page a view maps to; your other pages gain no new framers.
+- `params` come from whichever host added your App, and the host draws the frame around your page: check them as you would any input, and keep a change the person can't undo behind a confirmation in your page, never a single click.
+- The view's `params` and `returns` are checked against a subset of JSON Schema: `$ref`, `type`, `enum`, `format` (`date-time`, `date`, `uri`, `email`, `uuid`), `minimum`, `maximum`, `minLength`, `maxLength`, `minItems`, `maxItems`, `properties`, `required`, `additionalProperties`, `items`. A value that isn't plain JSON, or a rule outside the subset, doesn't fit.
+- Opened on its own (no host), `ready()` answers `false`: draw a short note saying where the page shows instead.
+
 ## Default apps (what the administrator does)
 
 A superuser chooses one default App per interface in **Settings > Default apps** (Informer GO), or in the offer after a Marketplace install ("Make Order Desk your default Tickets app?"). The page lists each interface's implementers and the dependent Apps it leaves without an answer, and warns when a default is stale (in Recently Deleted, or a new version dropped the interface). An interface with `defaultApp: false` has no row. Tell installers this in `docs.html`: the dependent App reaches nothing until the default is chosen, even with one implementer installed.
@@ -465,17 +556,18 @@ The routes behind it, superuser only, for scripted setup:
 
 ## Local development
 
-- **Typed interface slots** (`@entrinsik/vite-plugin-informer` **2.15.0+**). `npm run dev` reads `GET /api/app-interfaces` and writes `.informer/app-deps.d.ts` with a method per operation (argument and answer types, `$defs` shapes as named types) plus `request()`, `url()` and `major()`, from the slot's **most preferred major**. An `all: true` slot gets `list()` / `get(id)` answering a typed handle with `id`, `name`, `major`, the operations, `url()` and one `link()` overload per link. Opt in with the same JSDoc as for app slots (`/** @param {import('../../.informer/app-deps').HandlerBag} bag */`, see `app-api.md`). No binding is needed. When the catalog hasn't loaded on that server, or can't be reached, the last-good file is kept; a server without `/api/app-interfaces` leaves interface slots untyped; a major the catalog doesn't publish is skipped with a warning.
+- **Typed interface slots** (`@entrinsik/vite-plugin-informer` **2.15.0+**). `npm run dev` reads `GET /api/app-interfaces` and writes `.informer/app-deps.d.ts` with a method per operation (argument and answer types, `$defs` shapes as named types) plus `request()`, `url()` and `major()`, from the slot's **most preferred major**. An `all: true` slot gets `list()` / `get(id)` answering a typed handle with `id`, `name`, `major`, the operations, `url()` and one `link()` overload per link; with plugin **2.16.0+** a `plugins: true` slot gets the same, each handle also carrying `readonly views: string[]`. Opt in with the same JSDoc as for app slots (`/** @param {import('../../.informer/app-deps').HandlerBag} bag */`, see `app-api.md`). No binding is needed. When the catalog hasn't loaded on that server, or can't be reached, the last-good file is kept; a server without `/api/app-interfaces` leaves interface slots untyped; a major the catalog doesn't publish is skipped with a warning.
 - **Calls don't work in dev.** The dev server doesn't build interface slots: `context.<slot>` is `undefined` in a dev handler (so `context.tickets.search` throws a `TypeError`), and boot prints `informer.yaml: dependency "tickets": unknown target "interface"`. Deploy to try calls, events and handoffs end to end.
 - **Handoffs only log.** In dev, `window.__INFORMER__.handoff()` logs the link and resolves `{ navigated: false, dev: true }`, and `handoffReturn()` logs: there are no default apps to hand off to (**2.15.0+**; on earlier plugins both are `undefined` in dev, so guard with `?.` if the page must load there).
 - Public events from other Apps are delivered to deployed Apps, not to the dev server; trigger the listener by hand (call the automation route with an event-shaped body, or the agent's `_trigger`).
+- **Plugins and views are seen deployed** (`@entrinsik/vite-plugin-informer` **2.16.0+**). In dev, `plugins()` resolves `[]`, a `mountView()` handle reports `view_plugin_unreachable`, and `view` stays quiet (except `view.return()`, which throws `view_not_shown`), each logging what a deployed page would do: dev shows a host's empty and error states, and a view page drawn standalone. On earlier plugins all three are `undefined` in dev, so guard with `?.`.
 
 ## Below 2026.2.0
 
 - `target: interface` **fails the deploy** (`400 … target "interface" is not a registered entity type`).
 - `public: true` on an event is stored and ignored: deploy keeps `events:` as written, and the event never leaves its App. The key is harmless on an App that must still deploy to older servers.
-- An `automations:` entry with `on` and no `interval` is skipped (logged, never called); `implements:` and `config.implements` do nothing; `handoff()` / `handoffReturn()` don't exist on the page.
-- Fallback: a `target: app` or `target: pack` slot calling the other App's `api: 'public'` routes (`app-api.md`), and polling for changes from an `interval` automation instead of listening for events.
+- An `automations:` entry with `on` and no `interval` is skipped (logged, never called); `implements:` and `config.implements` do nothing; `handoff()` / `handoffReturn()` don't exist on the page, nor do `plugins()`, `mountView()` and `view`.
+- Fallback: a `target: app` or `target: pack` slot calling the other App's `api: 'public'` routes (`app-api.md`), and polling for changes from an `interval` automation instead of listening for events. In place of a view, link to the other App's page in a new tab: nothing frames it.
 
 ## Gotchas
 
@@ -486,3 +578,6 @@ The routes behind it, superuser only, for scripted setup:
 - **Listen by the interface's event name** (`tickets.created`), not the implementer's (`tickets.ticket_created`).
 - **Events are hints and may repeat.** Read state through the slot; make listeners idempotent.
 - **Don't store handles** from `all: true`; store ids.
+- **"My plugin's tab never shows."** The server serves Apps on Informer's own origin (every `views` is `[]`), the viewer can't open the plugin App (it isn't shared with them), or nobody added it in Manage › Plugins.
+- **A view that never calls `ready()` times out** after 10 s and the host removes the frame. Call it as soon as your `on()` listeners are added: the host sends `init` (params, theme, locale) only in answer to it.
+- **A plugin that reads Informer asks each viewer to allow it once**, and never inside a frame: handle `view_consent_required` with a link to `err.url`, or every new viewer sees only an error.

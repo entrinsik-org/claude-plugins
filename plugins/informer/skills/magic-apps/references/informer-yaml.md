@@ -65,6 +65,7 @@ The legacy `access:` block for typed resources still works at runtime, but:
 | `target` | yes | `dataset`, `query`, `datasource`, `integration`, `app`, `pack`, or (**2026.2.0+**) `interface` |
 | `interface` | `target: interface` only | **2026.2.0+** The interface majors the slot speaks, most preferred first, all of one interface: `tickets@1` or `[tickets@2, tickets@1]`. Author-owned, refreshed every deploy. See `app-interfaces.md` |
 | `all` | no | **2026.2.0+** `target: interface` only. `true` reaches every App implementing the interface (`list()` / `get(id)`) instead of the tenant's default. See `app-interfaces.md` |
+| `plugins` | no | **2026.2.0+** `target: interface` only, never with `all`. `true` reaches the Apps your App's managers add in Manage › Plugins, in their order (`list()` / `get(id)`, each handle with `views`), and lets your page frame their views. Its `description` leads the slot in Manage › Plugins and the install offer. See `app-interfaces.md` |
 | `description` | no | Author-facing copy shown in the install/rebind UI |
 | `runAs` | no | `user` (default) or `owner`. `owner` bypasses the viewing user's permissions — use sparingly |
 | `options` | no | Per-target options (e.g. dataset filters), validated against the driver's schema |
@@ -97,11 +98,18 @@ dependencies:
     target: interface
     interface: course@1
     all: true                      # every App implementing course@1
+  panels:
+    target: interface
+    interface: results-panel@1
+    plugins: true                  # the Apps this App's managers add in Manage › Plugins
+    description: Panels beside a query's results
 
 implements:                        # the interfaces this App provides
   tickets@1:
     links: { create: /tickets/new, view: /tickets/:key }
     events: { created: ticket_created }
+  results-panel@1:
+    views: { panel: /panel }       # the page another App frames for the view; each :name is a whole segment, filled from params
 
 events:
   ticket_created:
@@ -121,6 +129,7 @@ automations:
 - A `target: interface` slot stores no binding: `defaultBinding` is rejected, and it reaches nothing until a superuser picks the tenant's default in Settings > Default apps, even with one implementer installed.
 - A public event's name has no dot and is at most 64 characters. One bad declaration in `events:` (a dotted public name, a `public` that isn't a boolean, shorthand such as `status_changed: public`) voids the whole block, webhooks included. Below 2026.2.0 `public:` is stored and ignored: the event stays inside its App.
 - Below 2026.2.0, `target: interface` fails the deploy, `implements:` is ignored, and an `automations:` entry with `on` and no `interval` is skipped.
+- A plugins slot whose interface defines views deploys with the warning `interface_plugins_views_need_origin_mode` on a server without Apps on their own origins: its server-side calls work, its views never frame. A view's path starts with `/` and has no `#` or dot segments, takes each `:name` as a whole segment, has no empty segment, and isn't under Informer's own routes, or the deploy fails (see `app-interfaces.md` → Implementing a view); a view the interface defines with no page mapped, a mapped view it doesn't define, and a `:name` that isn't one of the view's required string params each deploy with a warning.
 - `runAs: user` (**2026.2.0+**) needs `route` and `interval`, takes no `on`, and fires no more often than every 15 minutes; any `runAs` other than `owner` or `user` fails the deploy. The page asks each person with `__INFORMER__.automations.request(name)`. Below 2026.2.0 `runAs` is ignored and the entry fires as the owner on its `interval`; `requires:` refuses that deploy only on 2026.1.4+. Every rule — see `person-automations.md`.
 
 ## Migrating an old `access:` app to `dependencies:`
@@ -909,7 +918,7 @@ The typed-slot targets and what API surface each one's bound resource exposes (`
 | `datasource` | `_query` | `context.<slot>.query({ language, payload, params?, inputs?, limit? })` — see "Datasource slot queries" below |
 | `integration` | `request` | `context.<slot>.request({ method, url, params, data })` (axios-shaped: `url` not `path`, `data` is the body) |
 | `app` | `request` (the target's `server/` routes) | `context.<slot>.request({ method, url, params, data })` (request-only — no SQL surface; see "`target: app` (app-to-app dependencies)" above) |
-| `interface` | **2026.2.0+** the tenant's default App for the interface: its operations and `api: 'public'` routes only | `context.<slot>.<operation>(args)`, `.request(opts)` (public routes only, else `403 interface_route_not_public`), `.url(path)`, `.major()`; with `all: true`, `.list()` / `.get(id)` — see `app-interfaces.md` |
+| `interface` | **2026.2.0+** the tenant's default App for the interface: its operations and `api: 'public'` routes only | `context.<slot>.<operation>(args)`, `.request(opts)` (public routes only, else `403 interface_route_not_public`), `.url(path)`, `.major()`; with `all: true`, `.list()` / `.get(id)`; with `plugins: true`, `.list()` / `.get(id)` over the Apps added, each handle with `views` — see `app-interfaces.md` |
 
 > **`libraries` is not a typed slot.** Library access lives only in the legacy `access.libraries:` whitelist block (`contents/*`) — there is no `target: library` slot model. Use `access.libraries:` if your app needs to read files from another library; everything else goes under `dependencies:`.
 

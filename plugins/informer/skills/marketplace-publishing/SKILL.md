@@ -397,7 +397,7 @@ keeps that promise honest from your side.
 ## App interfaces (a pack that implements one, or an interface of your own)
 
 **Informer 2026.2.0+.** An app interface (`tickets@1`, a partner's `acme/expense@1`) is a
-published contract of operations, links and events that any App can implement and other Apps
+published contract of operations, links, views and events that any App can implement and other Apps
 depend on with `target: interface`. Authoring both sides lives in the **magic-apps** skill,
 `references/app-interfaces.md`. What publishing adds:
 
@@ -413,8 +413,15 @@ depend on with `target: interface`. Authoring both sides lives in the **magic-ap
   of their own.
 - **Implementing is not being chosen.** An installed pack answers other Apps' interface slots
   only once a superuser makes it the tenant's default (the install dialog offers it). Say so in
-  the listing. Two exceptions need no default: an `all: true` slot reaches every implementer
-  its identity can read, and an interface with `defaultApp: false` takes no default at all.
+  the listing. Three exceptions need no default: an `all: true` slot reaches every implementer
+  its identity can read, a `plugins: true` slot reaches the Apps its managers added, and an
+  interface with `defaultApp: false` takes no default at all.
+- **A pack that implements a view is a plugin** (**2026.2.0+**, I5-13684, I5-13686, I5-13687):
+  another App's managers add it in Manage › Plugins, and the first install offers it to each
+  App the installer manages whose `plugins: true` slot it fits. No superuser default is involved. Say in
+  the listing which Apps it plugs into and that its view needs a server that serves Apps on
+  their own origins. A plugin that reads Informer asks each viewer to allow it once, outside
+  the host's frame.
 
 **Publishing an interface of your own.** A publisher's account owns the interfaces under its
 handle (`<handle>/<name>`), created, versioned and published from its console (Studio) through
