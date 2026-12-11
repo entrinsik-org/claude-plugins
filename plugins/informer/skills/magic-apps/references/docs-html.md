@@ -1,6 +1,6 @@
 # App Documentation (`docs.html`)
 
-> **Load this reference when:** adding in-gallery documentation to an app — `docs.html` in `public/`, the in-app `?` help button pattern, structure/style guidance, or the `README.md` fallback.
+> **Load this reference when:** adding in-gallery documentation to an app — `docs.html` in `public/`, the in-app `?` help button pattern, structure/style guidance, or the `README.md` fallback; or linking the App to its **About this app** page (`/_app`), Help & support or Manage — `__INFORMER__.meta.open()`, `__INFORMER__.links()`, the `meta:` block in `informer.yaml`.
 >
 > **Not in this file:** the app's `favicon.svg` gallery icon — see SKILL.md "App Icon". Widget documentation (each widget is self-contained) — see `widgets.md`.
 
@@ -53,6 +53,45 @@ helpBtn.addEventListener('click', () => {
 });
 document.body.appendChild(helpBtn);
 ```
+
+## About this app, Help & support and Manage — **2026.2.0+**
+
+On a server that gives each App its own web address (origin mode), the platform's page for the App is **About this app** at `/_app`: `docs.html` as its Guide tab, the API reference, MCP tools, CLI commands, versions and support, with Help & support, Manage, Open in Informer, Install and Sign out beside the App's name. Nothing on the App's own page leads there except a key (Alt+Shift+I by default), so an App that wants Help, About or Manage links draws them in its own header:
+
+```javascript
+const informer = window.__INFORMER__;
+// Only on the App's own origin: absent in path mode, in a widget, under `npm run dev`, and below 2026.2.0
+if (typeof informer?.links === 'function') {
+    helpBtn.onclick = () => informer.meta.open('guide');    // guide | api | mcp | cli | versions | support
+    const { app, labels, groups } = await informer.links(); // GET /_app/menu, for whoever is looking
+    for (const group of groups) renderGroup(group.label, group.items);
+}
+```
+
+- `meta.open(tab)` opens `/_app` in one window per App (`informer-app-about:<appId>`), so a second click brings it forward. A blocked popup sends the App's own window there instead.
+- `links()` fetches `/_app/menu` once; a failed fetch rejects and the next call tries again. Each item is `{ id, label, href }` plus `window` / `windowName` (open in a window of its own), `external` (leaves the App's origin) and `action` / `method` (`signout` is a `POST` to `href`; `install` opens the install page). `labels` (`about`, `docs`, `signedInAs`) is in the viewer's language; `signedInAs` is `null` with no viewer or no name.
+- The server leaves out what this viewer can't use, so render the items as they come, or pick one by `id` and hide your link when it is missing:
+
+  | `id` | Present when |
+  |---|---|
+  | `manage`, `database` | the viewer can manage the App (`database` for an App with a database of its own); both open on Informer's own origin |
+  | `docs` | the App has something to show on `/_app`: `docs.html` or `meta.docs`, an API, MCP tools or CLI commands. Its `href` is `/_app` |
+  | `support` | `meta.support` is set (`external`), or a Marketplace install has the Support tab (`/_app#support`) |
+  | `openInInformer`, `keys` | an Informer user is signed in (`keys` when they can reach the App's API keys) |
+  | `install` | always |
+  | `signout` / `signin` | with a session / without one |
+- `meta.hotkey()` is the key as this OS spells it (`⌥⇧I` on a Mac), `null` when the manifest turns it off.
+
+The `meta:` block in `informer.yaml` fills them in. A value of the wrong shape is dropped at deploy without failing it:
+
+```yaml
+meta:
+  docs: https://example.com/guide     # http(s): the Guide tab links here when the docs live elsewhere
+  support: mailto:help@example.com    # http(s) or mailto: Help & support beside the name on /_app, in links(), and the installed app's shortcut
+  hotkey: mod+shift+h                 # or false / off / none; then link to meta.open() from the App's own UI
+```
+
+Without `support`, a Marketplace install's Help & support is `/_app`'s Support tab, which files tickets with the publisher; a locally built App has none. Below 2026.2.0, or off origin mode, keep the modal help button above.
 
 ## Writing Great `docs.html`
 
