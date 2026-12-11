@@ -1,10 +1,10 @@
 # `informer.yaml` Deep Reference
 
-> **Load this reference when:** writing or modernizing `informer.yaml` — declaring `dependencies:` slot fields (`target`, `runAs`, `options`, `defaultBinding`), wiring row-level security via `$user.*` variables, migrating a legacy `access:` block to typed slots, deciding when `access.apis:` / `access.libraries:` still apply, or binding SQL parameters in a datasource slot's `query()` (`$name`, `params`, `inputs`, `language`, never interpolating request input); declaring `keys:` or `embedding:`; an App-owned Integration with `authType: clientCredentials`, `clientAssertion` or `$env.KEY` addresses; who may set `env:` values (`app:manage`).
+> **Load this reference when:** writing or modernizing `informer.yaml` — declaring `dependencies:` slot fields (`target`, `runAs`, `options`, `defaultBinding`), wiring row-level security via `$user.*` variables, migrating a legacy `access:` block to typed slots, deciding when `access.apis:` / `access.libraries:` still apply, or binding SQL parameters in a datasource slot's `query()` (`$name`, `params`, `inputs`, `language`, never interpolating request input); declaring `keys:` or `embedding:`; an App-owned Integration with `authType: clientCredentials`, `clientAssertion` or `$env.KEY` addresses; who may set `env:` values (`app:manage`); proposing user-menu entries and search pages (`contributes:`), accepting them through `/api/app-entries`, and deep pages (`/apps/{id}/<path>`).
 >
-> **Not in this file:** how handler code calls the other slots (`context.<slot>.method()`) — see SKILL.md "Accessing Your Dependencies". Widget declarations (`widgets:` block) — see `widgets.md`. Agent declarations (`agents:` / `events:` blocks) — see `agents.md`. Custom role definitions (`roles:` block) — see SKILL.md "App Roles". The `channels:` relay block's shape is below; its runtime semantics (`broadcast()`, `channels/` handlers, the page API) — see `channels.md`. The `notifications:` opt-in declaration's shape is below; `notify()` and the page API — see `server-routes.md`. `target: interface`, `implements:`, public events and `automations:` started by `on` have their shapes below; the model and every rule — see `app-interfaces.md`. `automations:` with `runAs: user` has its shape below; asking each person and every rule — see `person-automations.md`. `keys:` and `embedding:` have their shapes below; `jwt`, the published key set, allowed sites, outside sign-ins and `config.crossSite` — see `app-standards.md`.
+> **Not in this file:** how handler code calls the other slots (`context.<slot>.method()`) — see SKILL.md "Accessing Your Dependencies". Widget declarations (`widgets:` block) — see `widgets.md`. Agent declarations (`agents:` / `events:` blocks) — see `agents.md`. Custom role definitions (`roles:` block) — see SKILL.md "App Roles". The `channels:` relay block's shape is below; its runtime semantics (`broadcast()`, `channels/` handlers, the page API) — see `channels.md`. The `notifications:` opt-in declaration's shape is below; `notify()` and the page API — see `server-routes.md`. `target: interface`, `implements:`, public events and `automations:` started by `on` have their shapes below; the model and every rule — see `app-interfaces.md`. `automations:` with `runAs: user` has its shape below; asking each person and every rule — see `person-automations.md`. `keys:` and `embedding:` have their shapes below; `jwt`, the published key set, allowed sites, outside sign-ins and `config.crossSite` — see `app-standards.md`. Actions on Informer's items (`config.action`, accepted as these entries are) — see `server-routes.md`.
 >
-> **Availability:** `informer.yaml` ships in every App release (2026.1.0+), so there is nothing to detect for the file itself. Later additions carry their floor in their own section: `altBaseUris` on the Integration record **2026.1.1+**, SQL parameter binding **2026.1.3+** (`inputs`) and **2026.1.4+** (`params` alone), `requires:` and `channels:` **2026.1.4+**, the dataset row-filter rules (any-of matching, Default Value, fail-closed) **2026.1.5+**, and `notifications:`, `share:`, row filters on every search path, `target: interface`, `implements:` and public events, `runAs: user` automations, `keys:`, `embedding:`, `clientCredentials` / `clientAssertion` / `$env` Integration addresses, and `env:` values needing `app:manage` **2026.2.0+**. Below a floor, follow that section's fallback.
+> **Availability:** `informer.yaml` ships in every App release (2026.1.0+), so there is nothing to detect for the file itself. Later additions carry their floor in their own section: `altBaseUris` on the Integration record **2026.1.1+**, SQL parameter binding **2026.1.3+** (`inputs`) and **2026.1.4+** (`params` alone), `requires:` and `channels:` **2026.1.4+**, the dataset row-filter rules (any-of matching, Default Value, fail-closed) **2026.1.5+**, and `notifications:`, `share:`, row filters on every search path, `target: interface`, `implements:` and public events, `runAs: user` automations, `keys:`, `embedding:`, `clientCredentials` / `clientAssertion` / `$env` Integration addresses, `env:` values needing `app:manage`, and `contributes:` **2026.2.0+**. Below a floor, follow that section's fallback.
 
 Apps are configured with an `informer.yaml` file in the project root. This single file declares the app's **data dependencies** (typed slots that get bound at install time), any **raw API allowlist** the app needs, **widgets**, **agents**, **live channel relays** (`channels:`), the **push notification opt-in** (`notifications:`), and **custom roles**. It's uploaded automatically on deploy.
 
@@ -369,6 +369,89 @@ notifications:
 - On a path-mode server the key deploys but does nothing: `notify()` reaches
   Informer GO phones there, which need no opt-in.
 - Servers below 2026.2.0 ignore the key.
+
+## `contributes:` (menu entries and search pages; Informer 2026.2.0+)
+
+Proposes entries in Informer GO's own menus that open a page of the App: in
+the user menu (above **Sign out**), and among the pages search finds (under
+**Apps**, by the entry's label or the App's name). Each deploy proposes them;
+**none shows to anyone until a superuser accepts it in Settings > Menus**,
+where it can also be renamed, ordered among every App's entries, or declined.
+A superuser's Marketplace install (not an update) offers the same once it finishes. Tell the person
+deploying to ask their superuser, or no one will see the entries. (Actions on
+Informer's items are proposed the same way, from a route's `config.action`:
+`server-routes.md` → "Actions on Informer's Items".)
+
+```yaml
+contributes:
+  version: 1
+  user:
+    - id: my-keys
+      label: My SSH keys
+      path: /keys
+  pages:
+    - id: tunnels
+      label: Tunnels
+      path: /tunnels?status=open
+      roles: [admin]               # a role from roles:; an entry whose roles are all undefined shows to no one
+```
+
+- `version`: required, `1`. Anything else fails the deploy.
+- `id`: required, letters, digits, `-` and `_`, at most 100, once per list.
+  **Keep it across versions**: a deploy matches an entry by its `id`, so a new
+  `label` keeps it accepted.
+- `label`: required, 1 to 200 characters. Accepting the entry keeps the label
+  it has then; a later version's label waits in Settings > Menus, unless the
+  superuser set the entry to follow the label the App proposes ("Use the
+  app's name" there).
+- `path`: required, the App's page from its root, with any query (`/keys`,
+  `/runs?status=open`), at most 2,000 characters. No host, `#`, `\`, space, or
+  `.`/`..` segment (raw or `%2e`).
+- `roles`: optional, this App's roles from `roles:`; the entry shows only to
+  people holding one. An accepted entry shows to everyone who can open the
+  App otherwise.
+- **Redeploys:** a new `label` keeps the entry's state and the superuser's
+  name for it; a new `path` or `roles` puts it back to waiting; a dropped
+  entry is removed. A draft proposes nothing.
+- **Deploy errors:** a malformed block, or a list other than `user` and
+  `pages`, fails with `400`, naming the key (`informer.yaml
+  contributes.user[0].id must be letters, digits, - and _, such as my-keys`).
+  Undefined `roles` are named under `partialFailures`; an entry whose `roles`
+  are all undefined shows to no one.
+- **Accepting** (superuser), for these entries and for actions' alike:
+  `GET /api/app-entries` lists them with each one's `proposal`.
+  `PUT /api/app-entries/{id}` takes `{ "state": "accepted", "proposal": … }`
+  (or `"declined"`, or a `label`), and `POST /api/app-entries/_accept` takes
+  `{ "appId": …, "entries": [{ "id": …, "proposal": … }] }` (without
+  `entries`, every entry of the App still waiting). Send the `proposal` you
+  read: a named entry a deploy changed since, one no longer waiting, or one
+  not the App's answers `409` and nothing is accepted, instead of accepting
+  what nobody saw. Accepting with no `label` fixes the
+  label to the proposed one at that moment if the entry has none yet; one
+  already named (renamed while it waited, or sent back to waiting by a new
+  `path` or `roles`) keeps its name. `"label": null` follows the proposed one.
+- `GET /api/app-contributions` answers the accepted entries the caller sees
+  (`{ user, pages }`).
+- Servers below 2026.2.0 ignore the key, and open a deep link at
+  `/view/<path>`, which a router based on `<base href>` doesn't match. There
+  is no capability flag: declare `requires: { informer: '>=2026.2.0' }`, or
+  on older servers link only to the App's root.
+
+**Deep pages.** Informer GO opens an App at `/apps/{id}`, and the rest of the
+address names the App's page: `/apps/admin:acme/keys/7?sort=age` opens
+`/keys/7?sort=age`. GO's address then follows the App: Informer's runtime in
+the frame reports each History API change, and GO writes it into its address
+in place, so a reload, a copied link and Back land where the person was. Code
+needs nothing for this beyond routing with the History API and taking the
+router's base from `<base href>` (SKILL.md → "HTML5 Client-Side Routing"); in
+path mode GO opens the page under `/api/apps/{id}/view/-/`, and Informer's
+runtime moves the frame's address onto the `<base href>` (which names the App
+by its natural id) before the App's code runs. A hash router's pages aren't
+reported. While a panel is open beside the App (`?panel=`), GO's address waits;
+when GO's address moves to another page of the App, the frame opens there. GO
+keeps `panel`, `tab`, `prompt` and `at` for itself: a page whose query uses one
+is named in `?at=` instead. The App's path and query show in GO's address, its
+history and copied links, so keep secrets out of a page's query.
 
 ## `share:` (row and column security for the app's database; Informer 2026.2.0+)
 
