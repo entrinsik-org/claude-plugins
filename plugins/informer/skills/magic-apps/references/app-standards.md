@@ -129,7 +129,7 @@ export const config = { crossSite: true };
 ```
 
 - **Always signed out.** `request.user` is `null` and `request.roles` `[]` whatever cookie the browser attached, and the session doesn't slide on it — a forged post can do only what a signed-out visitor can. The same route posted from the App's own pages keeps the session.
-- **The form arrives as its raw string** in `request.body` (`application/x-www-form-urlencoded`) at `/api/public/<path>`; split on `&` and `=` and decode each part (the sandbox has no `URLSearchParams`). A JSON body arrives parsed. The same route reached at `/api/_server/public/<path>` gets the form already parsed into an object, so a handler meant for both checks `typeof request.body === 'string'` first. **Multipart is refused** with `415` (`Server routes do not accept multipart bodies`).
+- **The form arrives as its raw string** in `request.body` (`application/x-www-form-urlencoded`) at `/api/public/<path>`; read it with `new URLSearchParams(request.body)`. A JSON body arrives parsed. The same route reached at `/api/_server/public/<path>` gets the form already parsed into an object, so a handler meant for both checks `typeof request.body === 'string'` first. **Multipart is refused** with `415` (`Server routes do not accept multipart bodies`).
 - **The App must be `public: true`.** On an App that isn't, a cross-site post from a browser with no session cookie is a `401` before it reaches the route. A browser already signed in to the App does reach it, so a developer's own test passes while a real learner's first launch fails: test signed out.
 - **Never a platform API.** A cross-site post to a path in the App's `access.apis` is `403` `cross_site_platform_api`, whatever cookie rides.
 - **Only `POST`, only under `server/public/`.** A cross-site post to a public route without `crossSite` is `403` `cross_site_not_accepted`; a post with no `Origin` counts as a cross-site post (refused the same way, or taken signed out by a `crossSite` route), and any other method is a plain `403 Cross-origin request rejected`. `crossSite` comes from the file's own `config`, but counts only on a `POST` handler under `server/public/`: anywhere else it is ignored with a deploy warning. `anonymous` can't be claimed from `config` at all; only where the file sits decides.
@@ -199,7 +199,7 @@ export const config = { crossSite: true };
 export async function POST({ request, jwt, accounts, context, env }) {
     // jwt.verify skips iss / aud when the option is undefined: refuse rather than accept any token the platform signed
     if (!env.LTI_ISSUER || !env.LTI_CLIENT_ID) return { status: 503, body: { error: 'This tool is not set up yet.' } };
-    const form = Object.fromEntries(request.body.split('&').map(p => p.split('=').map(v => decodeURIComponent(v.replace(/\+/g, ' ')))));
+    const form = Object.fromEntries(new URLSearchParams(request.body));
     const kept = await accounts.finishSignIn(form.state);          // what the login step kept, for this browser only
     const keys = await context.lms_keys.request({ url: env.LTI_KEYS_URL });
     const { payload: claims } = await jwt.verify(form.id_token, { keys, issuer: env.LTI_ISSUER, audience: env.LTI_CLIENT_ID });
