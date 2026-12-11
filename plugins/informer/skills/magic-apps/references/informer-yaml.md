@@ -2,9 +2,9 @@
 
 > **Load this reference when:** writing or modernizing `informer.yaml` — declaring `dependencies:` slot fields (`target`, `runAs`, `options`, `defaultBinding`), wiring row-level security via `$user.*` variables, migrating a legacy `access:` block to typed slots, deciding when `access.apis:` / `access.libraries:` still apply, or binding SQL parameters in a datasource slot's `query()` (`$name`, `params`, `inputs`, `language`, never interpolating request input); declaring `keys:` or `embedding:`; an App-owned Integration with `authType: clientCredentials`, `clientAssertion` or `$env.KEY` addresses; who may set `env:` values (`app:manage`); proposing user-menu entries and search pages (`contributes:`), accepting them through `/api/app-entries`, and deep pages (`/apps/{id}/<path>`).
 >
-> **Not in this file:** how handler code calls the other slots (`context.<slot>.method()`) — see SKILL.md "Accessing Your Dependencies". Widget declarations (`widgets:` block) — see `widgets.md`. Agent declarations (`agents:` / `events:` blocks) — see `agents.md`. Custom role definitions (`roles:` block) — see SKILL.md "App Roles". The `channels:` relay block's shape is below; its runtime semantics (`broadcast()`, `channels/` handlers, the page API) — see `channels.md`. The `notifications:` opt-in declaration's shape is below; `notify()` and the page API — see `server-routes.md`. `target: interface`, `implements:`, public events and `automations:` started by `on` have their shapes below; the model and every rule — see `app-interfaces.md`. `automations:` with `runAs: user` has its shape below; asking each person and every rule — see `person-automations.md`. `keys:` and `embedding:` have their shapes below; `jwt`, the published key set, allowed sites, outside sign-ins and `config.crossSite` — see `app-standards.md`. Actions on Informer's items (`config.action`, accepted as these entries are) — see `server-routes.md`.
+> **Not in this file:** how handler code calls the other slots (`context.<slot>.method()`) — see SKILL.md "Accessing Your Dependencies". Widget declarations (`widgets:` block) — see `widgets.md`. Agent declarations (`agents:` / `events:` blocks) — see `agents.md`. Custom role definitions (`roles:` block) — see SKILL.md "App Roles". The `channels:` relay block's shape is below; its runtime semantics (`broadcast()`, `channels/` handlers, the page API) — see `channels.md`. The `notifications:` opt-in declaration's shape is below; `notify()` and the page API — see `server-routes.md`. `target: interface`, `implements:`, public events and `automations:` started by `on` have their shapes below; the model and every rule — see `app-interfaces.md`. `automations:` with `runAs: user` has its shape below; asking each person and every rule — see `person-automations.md`. `keys:` and `embedding:` have their shapes below; `jwt`, the published key set, allowed sites, outside sign-ins and `config.crossSite` — see `app-standards.md`. Actions on Informer's items (`config.action`, accepted as these entries are) — see `server-routes.md`. The `meta:` block's shape is below; About this app and the links an App draws from it — see `docs-html.md`.
 >
-> **Availability:** `informer.yaml` ships in every App release (2026.1.0+), so there is nothing to detect for the file itself. Later additions carry their floor in their own section: `altBaseUris` on the Integration record **2026.1.1+**, SQL parameter binding **2026.1.3+** (`inputs`) and **2026.1.4+** (`params` alone), `requires:` and `channels:` **2026.1.4+**, the dataset row-filter rules (any-of matching, Default Value, fail-closed) **2026.1.5+**, and `notifications:`, `share:`, row filters on every search path, `target: interface`, `implements:` and public events, `runAs: user` automations, `keys:`, `embedding:`, `clientCredentials` / `clientAssertion` / `$env` Integration addresses, `env:` values needing `app:manage`, `contributes:`, and `env.<KEY>.relay` **2026.2.0+**. Below a floor, follow that section's fallback.
+> **Availability:** `informer.yaml` ships in every App release (2026.1.0+), so there is nothing to detect for the file itself. Later additions carry their floor in their own section: `altBaseUris` on the Integration record **2026.1.1+**, SQL parameter binding **2026.1.3+** (`inputs`) and **2026.1.4+** (`params` alone), `requires:` and `channels:` **2026.1.4+**, the dataset row-filter rules (any-of matching, Default Value, fail-closed) **2026.1.5+**, and `notifications:`, `share:`, row filters on every search path, `target: interface`, `implements:` and public events, `runAs: user` automations, `keys:`, `embedding:`, `clientCredentials` / `clientAssertion` / `$env` Integration addresses, `env:` values needing `app:manage`, `contributes:`, `meta:`, and `env.<KEY>.relay` **2026.2.0+**. Below a floor, follow that section's fallback.
 
 Apps are configured with an `informer.yaml` file in the project root. This single file declares the app's **data dependencies** (typed slots that get bound at install time), any **raw API allowlist** the app needs, **widgets**, **agents**, **live channel relays** (`channels:`), the **push notification opt-in** (`notifications:`), and **custom roles**. It's uploaded automatically on deploy.
 
@@ -384,6 +384,23 @@ notifications:
   `server-routes.md` → "Using `notify()`".
 - On a path-mode server the key deploys but does nothing: `notify()` reaches
   Informer GO phones there, which need no opt-in.
+- Servers below 2026.2.0 ignore the key.
+
+## `meta:` (About this app, Help & support and its key; Informer 2026.2.0+, origin mode)
+
+Fills in the App's **About this app** page (`/_app`), `__INFORMER__.links()` and the installed app's shortcuts. What those are and how an App links to them from its own header — see `docs-html.md` → "About this app, Help & support and Manage".
+
+```yaml
+meta:
+  docs: https://example.com/guide     # http(s): the Guide tab links here when the docs live elsewhere
+  support: mailto:help@example.com    # http(s) or mailto: Help & support, in place of /_app's Support tab
+  hotkey: mod+shift+h                 # one to three modifiers and a letter or digit; false / off / none turns it off
+```
+
+**Rules.**
+
+- A value of the wrong shape is dropped at deploy, which still succeeds: a bad `docs` or `support` leaves `/_app`'s own tabs, a bad `hotkey` the default (Alt+Shift+I). Stored in `app.defn.meta`.
+- On a path-mode server the key deploys but does nothing: `/_app` exists only on an App's own origin.
 - Servers below 2026.2.0 ignore the key.
 
 ## `contributes:` (menu entries and search pages; Informer 2026.2.0+)
