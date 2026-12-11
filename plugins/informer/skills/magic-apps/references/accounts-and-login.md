@@ -378,6 +378,17 @@ Informer-users connection's default role is one of those shares, made when
 a person signs in through it; disconnecting the provider withdraws it and
 leaves every other grant.
 
+## Notifying an account
+
+A person signed in with a `local`, `oidc:*` or `realm:*` account turns push
+notifications on in the installed app like an Informer user, and `notify()`
+reaches them: `notify(request.user, …)` for whoever made the request, or the
+`request.user.id` the app stored, passed back as it is. The server works out
+whether a recipient is an account or an Informer user, so no code branches on
+`issuer`. Their notifications last as long as the sign-in that turned them on
+(a sign-out, a password reset or disabling the account ends them; signing in
+again restores them). See `server-routes.md` → "Using `notify()`".
+
 ## Hard limits to design around
 
 - Account (`local`/`oidc:*`/`realm:*`/`app:*`) sessions can NEVER call
