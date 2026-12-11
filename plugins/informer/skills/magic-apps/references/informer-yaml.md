@@ -393,7 +393,7 @@ Fills in the App's **About this app** page (`/_app`), `__INFORMER__.links()` and
 ```yaml
 meta:
   docs: https://example.com/guide     # http(s): the Guide tab links here when the docs live elsewhere
-  support: mailto:help@example.com    # http(s) or mailto: Help & support, in place of /_app's Support tab
+  support: mailto:help@example.com    # http(s) or mailto: Help & support beside the name on /_app (on a Marketplace install, in place of its Support tab)
   hotkey: mod+shift+h                 # one to three modifiers and a letter or digit; false / off / none turns it off
 ```
 
