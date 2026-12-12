@@ -64,7 +64,7 @@ Each handler function receives a single context object with these properties:
 | `fetch` | `async (path, options?) => { status, body }` | Make an authenticated API call through Informer (subject to the app's whitelist, except that an action's handler may also read the items it was handed, **2026.2.0+**: [Actions on Informer's Items](#actions-on-informers-items-202620)). Any non-binary body that parses as JSON comes back parsed, whatever its content type (a `text/plain` `42` arrives as a number); other text comes back as a string. A binary response under 400 (any content type but JSON, `text/*` or an event stream: images including SVG, PDF, zip, wasm) comes back as a base64 envelope — see pitfall 5 under [Using `fetch()`](#using-fetch). Not in a channel actor, where it throws — `channel-actors.md`. |
 | `context` | `object` | Typed dep proxies keyed by slot name. Call deps as `context.<slotName>.<method>(args)`. Methods per `target`: `dataset` → `search(esQuery)` / `fields()`; `query` → `execute(params)`; `datasource` → `query({ language, payload, params?, inputs?, limit? })`, returning an array of rows — `language` follows the datasource (`'sql'`, `'u2'`, `'informer'`, `'web'`), and in SQL `$name` binds from `params` (declared `inputs` **2026.1.3+**, `params` alone **2026.1.4+**), so never interpolate request input into `payload` (rules: `informer-yaml.md` → "Datasource slot queries"); `integration` → `request(opts)`. Throws boom 422 with `errorCode: 'dependency_unbound'` if the installer hasn't bound the slot yet, or `'dependency_broken'` if the bound target was deleted. Prefer this over raw `fetch()` — slots survive bundle export/import and resource renames; raw paths don't. Empty in a channel actor. |
 | `respond` | `async (response) => void` | Send an early HTTP response while the handler continues running in the background. Accepts the same shape as a synchronous return — a response object (`{ status, headers?, body?, encoding? }`) or any plain value (wrapped as 200 JSON). See [Using `respond()`](#using-respond). **2026.1.4+** throws once `app.routes.maxBackgroundPerApp` (10) of the App's handlers are still running after `respond()` on this server. |
-| `column` | `(sql, params?) => body` | Name one stored `bytea` value as a response's `body`. The server reads it from the workspace and sends it, with byte ranges, and the bytes never enter the isolate. See [Serving a stored file](#serving-a-stored-file-202620). **2026.2.0+**; `undefined` below it. |
+| `column` | `(sql, params?) => body` | Name one stored `bytea` value as a response's `body`. The server reads it from the workspace and sends it, with byte ranges, and the bytes never enter the isolate. See [Serving a stored file](#serving-a-stored-file-202620). **2026.2.0+**, in `server/` and `webhooks/` handlers of an App with a workspace; `undefined` below that release and in a Magic Report. |
 | `load` | `async (spec) => { id, status }` | Start a warehouse load into the App's own tables from a dependency slot. It runs as a task in the ledger, outside the isolate; return the descriptor so the page can watch `/api/tasks/{id}/events`. Throws before any task exists on an unbound or broken source slot (422 `dependency_unbound` / `dependency_broken`), a load already touching those tables (409 `load_already_running`) or a spent compute budget (402 `compute_budget_exhausted`). Not in a channel actor. See `warehouse-etl.md`. **2026.2.0+** |
 | `schedule` | `async (route, { delay?, payload?, key? }) => { scheduled, pending?, fireAt }` | Kick one of the App's own routes (`/_server/…`) as the App owner after `delay` ms (clamped to 0–60s). Calls for the same `key` coalesce while one is pending (`scheduled: false, pending: true`) and keep the earlier fire time. In-process, so lost on restart: pair it with an `automations:` cron. Not in a channel actor. See `warehouse-etl.md` §7. **2026.2.0+** |
 | `emit` | `async (event, payload) => void` | Emit an app event to trigger agents. Creates an `AppEvent` record and notifies the event dispatcher. |
@@ -163,7 +163,7 @@ export async function POST({ query, request }) {
 }
 ```
 
-> **How a return value becomes a response — and relaying dependency data.** The runtime reads your return as a full response descriptor (`{ status, headers?, body?, encoding? }`) **only when `typeof result.status === 'number'`**; any other value — including an object whose `status` is a string — is wrapped as a `200` JSON response with itself as the body. Two things follow when a handler relays data from a dependency. First, `context.<slot>.request(...)` already returns the **parsed upstream body** — a JSON response is the object or array itself, not a `{ status, body }` wrapper (a non-2xx throws; a binary 2xx returns a base64 envelope) — so return it directly; there is no envelope to peel off with `res.body` / `res.data`. Second, if a relayed record owns a **numeric** `status` field of its own, wrap it so it is sent as data rather than read as a descriptor: `return { status: 200, body: record }`.
+> **How a return value becomes a response — and relaying dependency data.** The runtime reads your return as a full response descriptor (`{ status, headers?, body?, encoding? }`) **only when `typeof result.status === 'number'`**; any other value — including an object whose `status` is a string — is wrapped as a `200` JSON response with itself as the body. (Two exceptions: a staged download handle returned as it is (`return dl`), and, **2026.2.0+**, a bare `return column(sql, params)`, which is a `200` of the stored bytes.) Two things follow when a handler relays data from a dependency. First, `context.<slot>.request(...)` already returns the **parsed upstream body** — a JSON response is the object or array itself, not a `{ status, body }` wrapper (a non-2xx throws; a binary 2xx returns a base64 envelope) — so return it directly; there is no envelope to peel off with `res.body` / `res.data`. Second, if a relayed record owns a **numeric** `status` field of its own, wrap it so it is sent as data rather than read as a descriptor: `return { status: 200, body: record }`.
 
 **No return value** — returns 204 No Content:
 ```javascript
@@ -202,7 +202,7 @@ export async function GET({ query }) {
 ```javascript
 export async function GET({ query, request }) {
     const [row] = await query(
-        `SELECT encode(data, 'base64') AS data, mime_type, name
+        `SELECT translate(encode(data, 'base64'), E'\\n', '') AS data, mime_type, name
          FROM attachments WHERE id = $1`,
         [request.params.id]
     );
@@ -219,7 +219,7 @@ export async function GET({ query, request }) {
 }
 ```
 
-Postgres' `encode(col, 'base64')` does the heavy lifting in SQL, so the handler just passes the string through. The whole file is held in the isolate on the way, so this suits bytes the handler makes itself and small stored files; on **2026.2.0+**, serve a stored file of any size with a [`column()` body](#serving-a-stored-file-202620) instead. For `inline` disposition the browser will render the file directly (images, PDFs); use `attachment` to force a download.
+Postgres' `encode(col, 'base64')` does the heavy lifting in SQL, with one catch: it breaks its output into lines of 76 characters, and a base64 body with a line break in it is refused (`500`, for any value over 57 bytes). So always strip them with `translate(…, E'\n', '')`, written `E'\\n'` inside a JavaScript template literal as above. The whole file is held in the isolate on the way, so this suits bytes the handler makes itself and small stored files; on **2026.2.0+**, serve a stored file of any size with a [`column()` body](#serving-a-stored-file-202620) instead. For `inline` disposition the browser will render the file directly (images, PDFs); use `attachment` to force a download.
 
 If your source is base64url instead of standard base64 (Gmail API attachments, JWT segments), normalize first: `await base64Encode(await base64UrlDecode(input))`. The runtime validates against the standard alphabet and rejects the `-` / `_` characters that base64url uses.
 
@@ -236,17 +236,22 @@ A file kept in a `bytea` column — an image, a PDF, a video, one file of an upl
 
 ```javascript
 // server/attachments/[id].js
+// Types a browser shows without running anything the uploader wrote
+const INLINE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|audio\/|video\/)/;
+
 export async function GET({ query, column, request }) {
     const [file] = await query(
         'SELECT mime_type, name, version FROM attachments WHERE id = $1',
         [request.params.id]
     );
     if (!file) return { status: 404, body: { error: 'Not found' } };
+    const inline = INLINE.test(file.mime_type);
     return {
         status: 200,
         headers: {
-            'content-type': file.mime_type,
-            'content-disposition': `inline; filename="${file.name}"`,
+            'content-type': inline ? file.mime_type : 'application/octet-stream',
+            'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+            'x-content-type-options': 'nosniff',
             etag: `"${file.version}"`
         },
         body: column('SELECT data FROM attachments WHERE id = $1', [request.params.id])
@@ -254,14 +259,17 @@ export async function GET({ query, column, request }) {
 }
 ```
 
-- **The statement selects exactly one row, with the `bytea` value as its first column.** It can only read (it is wrapped in a subquery), and it is executed once for each slice of a large value, so look the row up by its key and pass plain values as parameters — strings, numbers, booleans, `null`. An upload handle is not accepted here.
-- **Status and headers are the handler's.** `content-type` defaults to `application/octet-stream`, not `application/json`. `Content-Length` is always the value's own length, whatever the handler set.
+- **The statement selects exactly one row, with the `bytea` value as its first column.** It can only read (it is wrapped in a subquery), and it is executed once for each slice of a large value, so look the row up by its key and pass plain values as parameters — strings, numbers, booleans, `null`. Pass every parameter the statement names: a missing one is an error, as it is for `query()`. An upload handle is not accepted here.
+- **Status and headers are the handler's.** `content-type` defaults to `application/octet-stream`, not `application/json`. `Content-Length` is always the length of the bytes sent (the value, or the range on a `206`), whatever the handler set.
+- **A file someone uploaded is sent under the type the handler states.** An HTML or SVG file shown `inline` opens as a page, and on an App with its own origin that page is the App's, with the viewer's session. Show inline only types a browser displays without running the uploader's markup, as the example does, and send everything else as an `attachment` with `x-content-type-options: nosniff`. Write the name as `filename*=UTF-8''…`: a `"` or a non-Latin character in a plain `filename="…"` breaks the header.
 - **No row, or a `NULL` value, answers `404`** with `{ "error": "Not found" }`. Check the row yourself first, as above, when the `404` should carry your own body.
-- **Several rows, a first column that isn't `bytea`, or a failing statement answers `500`.** The caller is told nothing more; the reason is in the App's Logs tab as `column(): …`.
-- **Byte ranges.** A `GET` answered `200` honors a single `Range` with `206` and `Content-Range`, reading only the bytes asked for, so `<video>` and `<audio>` can seek and a download can resume. A range past the end answers `416`. When the handler sets an `etag` header, `If-Range` is checked against it. Types the server compresses on the way out (`text/*`, JSON, SVG) are always sent whole.
+- **Several rows, a first column that isn't `bytea`, or a failing statement answers `500`; a workspace that can't be reached answers `503`.** The caller is told nothing more; the reason is in the App's Logs tab as `column(): …`, linked to the request, and the request list shows the status the caller got.
+- **Byte ranges.** A `GET` answered `200` honors a single `Range` with `206` and `Content-Range`, reading only the bytes asked for, so `<video>` and `<audio>` can seek. A range past the end answers `416`. Types the server may compress on the way out (`text/*`, JSON, SVG) are never read as a range of the stored bytes: the whole value is read, and the caller gets a range of it only when it goes out uncompressed.
+- **Set an `etag`.** A matching `If-None-Match` on a `GET` or `HEAD` then answers `304` and nothing is read, and a download can resume: a browser resumes with `If-Range`, which is checked against the handler's `etag`, and without one the whole value is sent again.
 - **`respond()` takes a column body too**, and `return column(sql, params)` on its own is a `200` of `application/octet-stream`.
+- **It is the whole body.** A `column()` anywhere else — inside an object or a list, or as a `body` with no numeric `status` beside it — fails the handler, so a statement never goes out as JSON. Only a value `column()` itself returned counts: data of the same shape (a request body handed back, a stored row) is plain JSON.
 - **No `encoding` beside it.** `encoding: 'base64'` with a column body fails the handler.
-- **`webhooks/` handlers get `column()` as well.** Magic Reports have no workspace, so it doesn't apply there.
+- **`webhooks/` handlers get `column()` as well.** A Magic Report has no workspace, so `column` is `undefined` there, and the `typeof` check below covers it.
 - **On a `config.cache` route** a column body is never tagged or stored (`X-Informer-Cache: bypass; reason=download`), and the handler is called for every request. Set your own `cache-control` for the browser.
 
 **Store large media uncompressed.** Postgres compresses a `bytea` column by default, and reaching a slice in the middle of a compressed value means decompressing it from the start. For video and other files that are already compressed, put this in the migration that creates the table, before any file is loaded (it applies to values written afterward):
