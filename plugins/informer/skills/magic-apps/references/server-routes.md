@@ -117,10 +117,17 @@ The following are callable **by name** inside the V8 isolate. `markdown` and `ex
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `request.user.username` | `string` | Login username |
-| `request.user.displayName` | `string` | User's display name |
+| `request.user.username` | `string` | Login username. **Informer users only** |
+| `request.user.displayName` | `string` | User's display name. **Informer users only** |
 | `request.user.email` | `string\|null` | Email address |
-| `request.user.timezone` | `string\|null` | Timezone (e.g. `America/New_York`) |
+| `request.user.timezone` | `string\|null` | Timezone (e.g. `America/New_York`). **Informer users only** |
+| `request.user.id` | `string` | **2026.2.0+, origin mode.** The person's account id in this app (a uuid). Always set for one of the app's own accounts; for an Informer user only on a request from the app's own pages |
+| `request.user.issuer` | `string` | **2026.2.0+, origin mode.** Where the person signed in: `informer`, `local`, `oidc:<name>`, `realm:<digest>`. Set whenever `id` is |
+| `request.user.subject` | `string` | **2026.2.0+, origin mode.** The issuer's own id for the person (an Informer user's username). Set whenever `id` is |
+| `request.user.name` | `string\|null` | **2026.2.0+, origin mode.** Display name. Set whenever `id` is |
+| `request.user.claims` | `object` | **2026.2.0+, origin mode.** What the issuer said about the person; `{}` for an Informer user. Set whenever `id` is |
+
+One of the app's own accounts (`accounts:`) has no `username`, `displayName` or `timezone`, so code that serves both kinds of person reads `id`, `name` and `email` — see `accounts-and-login.md` for the unified shape.
 
 ## Sanitized Request Inputs
 
@@ -584,7 +591,7 @@ Say who, and `notify()` works out what kind of person that is. Never branch on w
 
 ```javascript
 await notify(request.user, { title: 'Export ready' });        // whoever made this request
-await notify(order.placed_by, { title: 'Order shipped' });    // a request.user.id saved earlier
+await notify(order.placed_by, { title: 'Order shipped' });    // request.user.id ?? request.user.username, saved earlier
 await notify('jane', { title: 'Order needs approval' });      // an Informer user by username
 ```
 
@@ -592,12 +599,13 @@ await notify('jane', { title: 'Order needs approval' });      // an Informer use
 |-----------|---------|
 | `request.user` — or `run.user` in an agent tool | That person |
 | An id string — the `request.user.id` your code saw | The account of this app with that id. An Informer user's id reaches them as their username does |
+| `account:<id>` — the recipient the Outbox and the messages API show for a message to an account | The same account as its bare id |
 | A username string | That Informer user, whether or not they have ever opened the app |
 | `{ account: id }` | The account with that id and no one else. An id that is no account of this app goes `dead`, where a bare string would be tried as a username. Throws when `id` is not a uuid |
 
-To notify someone later, store `request.user.id` and pass it back as it is. On an origin-mode server everyone who opens the app has one, Informer users included; a path-mode server has no app accounts and sets no `id`, so store `request.user.username` there. A string that is the id of one of this app's accounts is that account; any other string is a username.
+To notify someone later, store `request.user.id ?? request.user.username` and pass it back as it is. An app account always has an `id`; an Informer user has one only on a request from the app's own pages on an origin-mode server, and none under `npm run dev`, in `channels/` handlers, on a path-mode server, or when an App API key, an outside application's sign-in or another App's `request()` calls the route. A string that is the id of one of this app's accounts is that account; any other string is a username, so either value reaches the right person.
 
-**Below 2026.2.0** `notify()` takes a username string and nothing else: pass `request.user.username`, and reach an app account with `email()`.
+**Below 2026.2.0** `notify()` takes a username string and nothing else (bulk items take `username`): pass `request.user.username`. App accounts are 2026.2.0 themselves, so below it there is none to reach.
 
 Where it arrives depends on the server — read `platform.originMode` in the handler bag (`window.__INFORMER__.platform.originMode` on the page):
 
@@ -683,13 +691,13 @@ if (state === 'off') {
 
 `'not-installed'` means a browser tab or the app inside Informer GO — installing is the opt-in, so show install guidance there, not a button. Every method resolves `'unsupported'` on a path-mode server, and for sessions that act for someone else or have no one to notify: a share link, an admin impersonating a user, and a draft preview (the App Builder's `-draft` origin is not the installed app). A person signed in with one of the app's own accounts (`accounts:` — local, OIDC or a connected realm) turns notifications on like an Informer user. Web Push goes through the License Manager's relay, so on a server whose License Manager connection is configured offline every method resolves `'unsupported'` too. Where the License Manager has no relay (one older than 3.3.5), `GET /_app/push` answers `501 web_push_unavailable`: no banner shows and `enable()` resolves `'unsupported'`. Either way nobody can subscribe, so the `email()` fallback carries everything. The installed app never subscribes on its own; on load it only repairs a subscription the browser already holds, so a user's "off" stays off.
 
-**An app account's notifications last as long as the sign-in that turned them on.** Signing out, a password reset or disabling the account ends them, and `notify()` then answers `subscribed: false` (the message goes `dead`: "sign-in to this app has ended"). A local or OIDC account that signs out on one device is signed out on all of them, so its other devices go quiet too; a realm account signs out one device at a time. A session that only ran out ends nothing. Signing in again and opening the installed app restores them with no second "Turn on", and deleting the account removes its subscriptions. Nothing for the app to write: no cleanup at sign-out, no re-subscribe at sign-in.
+**An app account's notifications last as long as the sign-in that turned them on.** Signing out, a password reset or disabling the account ends them, and `notify()` then answers `subscribed: false` (the message goes `dead`: "sign-in to this app has ended", or "has no notification subscription for this app" when a realm sign-out ended the only device it stored). A local or OIDC account that signs out on one device is signed out on all of them, so its other devices go quiet too; a realm account signs out one device at a time. A realm account's also end, on every device, when the realm's directory removes the person or an administrator changes how the realm signs people in. A session that only ran out ends nothing. Signing in again and opening the installed app restores them with no second "Turn on", and deleting the account removes its subscriptions. Nothing for the app to write: no cleanup at sign-out, no re-subscribe at sign-in.
 
 **A shared device belongs to whoever turned notifications on.** When someone else opens the installed app on that browser, Informer users included, the load-time repair is refused (`PUT /_app/push` answers `409 subscription_belongs_to_another`), the first person stops receiving there, and the page shows the second person `'off'`, with the banner when the app declares it, so they can turn on their own. `enable()` from a click takes the browser over.
 
 **An app that ships its own service worker** must add `importScripts('/_app/push-sw.js');` to it, or its worker replaces the platform's and notifications never show. The failure is silent: `enable()` still subscribes and resolves `'on'`, and `notify()` reports `subscribed: true`, but nothing appears. The platform owns the app's push subscription: one the app makes itself, with its own VAPID key, is replaced the next time the app opens — always send through `notify()`.
 
-**Not emulated in dev.** Under `npm run dev`, `notify()` logs to the console and resolves `{ id }` with no `subscribed` (a `@entrinsik/vite-plugin-informer` that predates the 2026.2.0 recipients takes a username string only and throws on `request.user` — update the plugin), and `window.__INFORMER__.notifications` is absent, so the feature-detect above lands on `'unsupported'`. Test delivery on a deployed origin-mode server, with the **published** app installed and opened as yourself, not the draft preview.
+**Not emulated in dev.** Under `npm run dev`, `notify()` logs to the console and resolves `{ id }` with no `subscribed` (a `@entrinsik/vite-plugin-informer` that predates the 2026.2.0 recipients takes a username string only, and throws on `request.user` and on a bulk item's `to` or `account`; until a plugin release carries them, pass `request.user.username` in dev), and `window.__INFORMER__.notifications` is absent, so the feature-detect above lands on `'unsupported'`. Test delivery on a deployed origin-mode server, with the **published** app installed and opened as yourself, not the draft preview.
 
 ## Using `email()`
 
