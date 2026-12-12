@@ -4,7 +4,7 @@
 >
 > **Not in this file:** the app's `favicon.svg` gallery icon — see SKILL.md "App Icon". Widget documentation (each widget is self-contained) — see `widgets.md`.
 >
-> **Availability:** `docs.html`, its gallery badge, the `README.md` fallback and the help button's modal work on every release, in path mode and on an App's own origin. **About this app** (`/_app`), the `meta:` block and `__INFORMER__.links()` / `meta.open()` / `meta.hotkey()` are **2026.2.0+** (I5-13086, I5-13782) and origin mode only: detect `typeof window.__INFORMER__?.links === 'function'`, which is false in path mode, in a widget, under `npm run dev` and below 2026.2.0. Where it is false, the help button opens the modal.
+> **Availability:** `docs.html`, its gallery badge, the `README.md` fallback and the help button's modal work on every release, in path mode and on an App's own origin. **About this app** (`/_app`), the `meta:` block and `__INFORMER__.links()` / `meta.open()` / `meta.hotkey()` are **2026.2.0+** (I5-13086, I5-13782) and origin mode only: detect `typeof window.__INFORMER__?.links === 'function'`, which is false in path mode, in a widget, under `npm run dev` and below 2026.2.0. Where it is false, or `links()` has no `docs` item for this viewer, the help button opens the modal.
 
 Apps can include documentation that's accessible directly from the app gallery. Place a `docs.html` file in your `public/` directory — it's deployed to the library root alongside `favicon.svg` and `informer.yaml`.
 
@@ -45,6 +45,10 @@ document.addEventListener('click', e => {
 <\/script>`;
 
 async function openDocsModal() {
+    // fetch, not frame.src: on an App's own origin a page load in a frame returns the App itself
+    const r = await fetch('docs.html').catch(() => null);
+    if (!r?.ok) return; // no docs.html, or offline: open nothing rather than frame an error page
+
     // Open docs.html in a centered modal iframe
     const overlay = document.createElement('div');
     Object.assign(overlay.style, {
@@ -56,8 +60,7 @@ async function openDocsModal() {
 
     const frame = document.createElement('iframe');
     frame.title = 'Documentation';
-    // fetch, not frame.src: on an App's own origin a page load in a frame returns the App itself
-    frame.srcdoc = (await (await fetch('docs.html')).text()) + JUMP_LINKS;
+    frame.srcdoc = (await r.text()) + JUMP_LINKS;
     Object.assign(frame.style, {
         width: '90vw', maxWidth: '900px', height: '80vh',
         border: 'none', borderRadius: '12px',
@@ -66,7 +69,7 @@ async function openDocsModal() {
     overlay.appendChild(frame);
     document.body.appendChild(overlay);
 }
-helpBtn.addEventListener('click', openDocsModal); // on 2026.2.0+ origin mode, the next section's handler instead
+helpBtn.addEventListener('click', openDocsModal); // the next section swaps in About this app where it has docs for this viewer
 document.body.appendChild(helpBtn);
 ```
 
@@ -80,12 +83,16 @@ On a server that gives each App its own web address (origin mode), the platform'
 const informer = window.__INFORMER__;
 // Only on the App's own origin: absent in path mode, in a widget, under `npm run dev`, and below 2026.2.0
 const hasAbout = typeof informer?.links === 'function';
-// In place of the modal snippet's listener, so a click does one thing. Tabs: guide | api | mcp | cli | versions | support
-helpBtn.addEventListener('click', hasAbout ? () => informer.meta.open('guide') : openDocsModal);
 if (hasAbout) {
     informer.links().then(({ groups }) => {                   // GET /_app/menu, for whoever is looking
+        // The modal stays the default: /_app has docs only for an Informer user, and only when the App has something there
+        if (groups.some(g => g.items.some(i => i.id === 'docs'))) {
+            helpBtn.removeEventListener('click', openDocsModal);
+            // Tabs: guide | api | mcp | cli | versions | support
+            helpBtn.addEventListener('click', () => informer.meta.open('guide'));
+        }
         for (const group of groups) renderGroup(group.label, group.items);
-    });
+    }).catch(() => {});                                       // a failed read keeps the modal
 }
 ```
 
@@ -111,7 +118,7 @@ meta:
   hotkey: mod+shift+h                 # or false / off / none; then link to meta.open() from the App's own UI
 ```
 
-Without `support`, a Marketplace install's Help & support is `/_app`'s Support tab, which files tickets with the publisher; a locally built App has none. Where `links()` is missing (path mode, `npm run dev`, below 2026.2.0), the help button opens the modal above.
+Without `support`, a Marketplace install's Help & support is `/_app`'s Support tab, which files tickets with the publisher; a locally built App has none. Where `links()` is missing (path mode, `npm run dev`, below 2026.2.0) or has no `docs` item, the help button opens the modal above. That covers an App account and someone with no session, whom `/_app` shows only a notice, and an App with nothing to show there.
 
 ## Writing Great `docs.html`
 
