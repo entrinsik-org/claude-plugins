@@ -111,7 +111,7 @@ A handler file makes a channel **gated**: it decides who may join, can announce 
 | `channels/orders/[region].js` | `orders/:region` | `orders/east`, `orders/west`, and the wildcard `orders/*` (with `region: '*'`) |
 | `channels/tickets/[id]/typing.js` | `tickets/:id/typing` | `tickets/42/typing` |
 
-Deploy stores each file as an app_route row with the synthetic method `CHANNEL`, so it never collides with HTTP routes and is never reachable over HTTP. A `[...param]` catch-all, which `server/` routes take on **2026.2.0+**, fails the deploy under `channels/`: use one `[param]` for each segment of the channel's name.
+Deploy stores each file as an app_route row with the synthetic method `CHANNEL`, so it never collides with HTTP routes and is never reachable over HTTP. **2026.2.0+** a `[...param]` catch-all (which `server/` routes take) fails the deploy under `channels/`, and older servers deploy it as a one-segment parameter named `...param`: either way, use one `[param]` for each segment of the channel's name.
 
 ### Exports
 
