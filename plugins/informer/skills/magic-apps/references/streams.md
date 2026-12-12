@@ -297,6 +297,7 @@ try {
 | An image / PDF / any blob for a column | the handle as a `bytea` parameter | `base64()` into a JSON field |
 | A small file to inspect or summarize (< 10 MB) | `text()` / `json()` / `extractText()` | — |
 | A big result set to hand the browser | `downloads.create()` + `fromQuery()`; `return dl` | building a string and returning it as the body |
+| A stored file a page loads again and again (an image, a video, a PDF, a package's files) | a route that returns a `column()` body (**2026.2.0+**, `server-routes.md`): the handler's own headers, byte ranges, no staging | a staged download (single-use, always an attachment for HTML and SVG), or base64 through the isolate |
 | Rows you compute in batches | `writeRows(batch, { format })` per batch, then `end()` | accumulating an array |
 | A file for a link in `notify()` / `email()` | `dl.end()` → `dl.url` | — |
 | A staged file to push to an integration | the handle as `data` (raw body) or a `form` field (multipart) | `base64()` into the outbound body |

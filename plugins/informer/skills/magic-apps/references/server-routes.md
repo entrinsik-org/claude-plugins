@@ -1,10 +1,10 @@
 # Server-Side Routes
 
-> **Load this reference when:** writing handler files under `server/`, working with the V8 sandbox helpers (`query`, `transaction`, `fetch` and its base64 envelope for binary responses, `respond`, `notify`, `email`, `log`, `crypto`, `jwt`, `accounts`, the base64/markdown/extractText globals), reading `request` (including `request.app` for the App's own addresses), configuring per-handler `timeout`, `roles` or `crossSite`, offering a route as an action in Informer's own menus on Datasets, Reports, Jobs and other items (`config.action`, `export const form`), wiring frontend calls to `/api/...`, or sending push notifications and helping users opt in (`notify()`, `notifications:` in `informer.yaml`, `window.__INFORMER__.notifications`, an app service worker's `importScripts('/_app/push-sw.js')`).
+> **Load this reference when:** writing handler files under `server/`, working with the V8 sandbox helpers (`query`, `transaction`, `fetch` and its base64 envelope for binary responses, `respond`, `column` for serving a file stored in a `bytea` column ("serve the uploaded files", "the video won't seek", "the file is too big to return"), `notify`, `email`, `log`, `crypto`, `jwt`, `accounts`, the base64/markdown/extractText globals), reading `request` (including `request.app` for the App's own addresses), configuring per-handler `timeout`, `roles` or `crossSite`, offering a route as an action in Informer's own menus on Datasets, Reports, Jobs and other items (`config.action`, `export const form`), wiring frontend calls to `/api/...`, or sending push notifications and helping users opt in (`notify()`, `notifications:` in `informer.yaml`, `window.__INFORMER__.notifications`, an app service worker's `importScripts('/_app/push-sw.js')`).
 >
 > **Not in this file:** public token-gated webhook endpoints — see `webhooks.md`. Agent tool handlers — see `agents.md` (they share the same sandbox, so this file is the authoritative sandbox reference). Live broadcast to open pages (`broadcast()`, `channels/` handlers, the page-side `channel()` API) — see `channels.md`. The typed dep proxy (`context.<slot>.<method>()`) — see SKILL.md "Accessing Your Dependencies". Commands people run from a terminal (`cli/`, `reply()`, `follow()`, `client`) — see `cli.md`. Caching `GET` responses with `config.cache` (`ETag` / `304`, `ttl`, `tables`, CDN `edge`) — see `response-cache.md`. Signing and checking tokens in depth (`jwt`, `keys:`, the JWKS), outside sign-ins (`accounts.*`), forms other sites post (`config.crossSite`), allowed sites — see `app-standards.md`.
 >
-> **Availability:** `server/` routes ship in every App release (2026.1.0+), so there is nothing to detect for the folder itself. Later additions carry their floor inline: bare `/api/{path}` routes and origin mode **2026.1.2+**, the `platform` descriptor **2026.1.4+** (absent below it, so read `platform?.version` / `platform?.capabilities`), and `notify()` reaching the installed app, `jwt`, `accounts`, `config.crossSite` and `config.action` **2026.2.0+**. Below a floor, follow that section's fallback.
+> **Availability:** `server/` routes ship in every App release (2026.1.0+), so there is nothing to detect for the folder itself. Later additions carry their floor inline: bare `/api/{path}` routes and origin mode **2026.1.2+**, the `platform` descriptor **2026.1.4+** (absent below it, so read `platform?.version` / `platform?.capabilities`), and `notify()` reaching the installed app, `jwt`, `accounts`, `config.crossSite`, `config.action` and `column()` bodies **2026.2.0+**. Below a floor, follow that section's fallback.
 
 Apps can include **server-side JavaScript handlers** that run on the Informer server in sandboxed V8 isolates. These handlers have direct access to the app's Postgres workspace and can make authenticated API calls — ideal for business logic, data transformations, webhooks, or anything that shouldn't run in the browser.
 
@@ -64,6 +64,7 @@ Each handler function receives a single context object with these properties:
 | `fetch` | `async (path, options?) => { status, body }` | Make an authenticated API call through Informer (subject to the app's whitelist, except that an action's handler may also read the items it was handed, **2026.2.0+**: [Actions on Informer's Items](#actions-on-informers-items-202620)). Any non-binary body that parses as JSON comes back parsed, whatever its content type (a `text/plain` `42` arrives as a number); other text comes back as a string. A binary response under 400 (any content type but JSON, `text/*` or an event stream: images including SVG, PDF, zip, wasm) comes back as a base64 envelope — see pitfall 5 under [Using `fetch()`](#using-fetch). Not in a channel actor, where it throws — `channel-actors.md`. |
 | `context` | `object` | Typed dep proxies keyed by slot name. Call deps as `context.<slotName>.<method>(args)`. Methods per `target`: `dataset` → `search(esQuery)` / `fields()`; `query` → `execute(params)`; `datasource` → `query({ language, payload, params?, inputs?, limit? })`, returning an array of rows — `language` follows the datasource (`'sql'`, `'u2'`, `'informer'`, `'web'`), and in SQL `$name` binds from `params` (declared `inputs` **2026.1.3+**, `params` alone **2026.1.4+**), so never interpolate request input into `payload` (rules: `informer-yaml.md` → "Datasource slot queries"); `integration` → `request(opts)`. Throws boom 422 with `errorCode: 'dependency_unbound'` if the installer hasn't bound the slot yet, or `'dependency_broken'` if the bound target was deleted. Prefer this over raw `fetch()` — slots survive bundle export/import and resource renames; raw paths don't. Empty in a channel actor. |
 | `respond` | `async (response) => void` | Send an early HTTP response while the handler continues running in the background. Accepts the same shape as a synchronous return — a response object (`{ status, headers?, body?, encoding? }`) or any plain value (wrapped as 200 JSON). See [Using `respond()`](#using-respond). **2026.1.4+** throws once `app.routes.maxBackgroundPerApp` (10) of the App's handlers are still running after `respond()` on this server. |
+| `column` | `(sql, params?) => body` | Name one stored `bytea` value as a response's `body`. The server reads it from the workspace and sends it, with byte ranges, and the bytes never enter the isolate. See [Serving a stored file](#serving-a-stored-file-202620). **2026.2.0+**; `undefined` below it. |
 | `load` | `async (spec) => { id, status }` | Start a warehouse load into the App's own tables from a dependency slot. It runs as a task in the ledger, outside the isolate; return the descriptor so the page can watch `/api/tasks/{id}/events`. Throws before any task exists on an unbound or broken source slot (422 `dependency_unbound` / `dependency_broken`), a load already touching those tables (409 `load_already_running`) or a spent compute budget (402 `compute_budget_exhausted`). Not in a channel actor. See `warehouse-etl.md`. **2026.2.0+** |
 | `schedule` | `async (route, { delay?, payload?, key? }) => { scheduled, pending?, fireAt }` | Kick one of the App's own routes (`/_server/…`) as the App owner after `delay` ms (clamped to 0–60s). Calls for the same `key` coalesce while one is pending (`scheduled: false, pending: true`) and keep the earlier fire time. In-process, so lost on restart: pair it with an `automations:` cron. Not in a channel actor. See `warehouse-etl.md` §7. **2026.2.0+** |
 | `emit` | `async (event, payload) => void` | Emit an app event to trigger agents. Creates an `AppEvent` record and notifies the event dispatcher. |
@@ -218,7 +219,7 @@ export async function GET({ query, request }) {
 }
 ```
 
-This is the recommended pattern for serving file attachments stored as `bytea` in the workspace — Postgres' `encode(col, 'base64')` does the heavy lifting in SQL, so the handler just passes the string through. For `inline` disposition the browser will render the file directly (images, PDFs); use `attachment` to force a download.
+Postgres' `encode(col, 'base64')` does the heavy lifting in SQL, so the handler just passes the string through. The whole file is held in the isolate on the way, so this suits bytes the handler makes itself and small stored files; on **2026.2.0+**, serve a stored file of any size with a [`column()` body](#serving-a-stored-file-202620) instead. For `inline` disposition the browser will render the file directly (images, PDFs); use `attachment` to force a download.
 
 If your source is base64url instead of standard base64 (Gmail API attachments, JWT segments), normalize first: `await base64Encode(await base64UrlDecode(input))`. The runtime validates against the standard alphabet and rejects the `-` / `_` characters that base64url uses.
 
@@ -226,8 +227,70 @@ If your source is base64url instead of standard base64 (Gmail API attachments, J
 |----------------|------|-------|
 | `status` | `number` | HTTP status code |
 | `headers` | `object` | Response headers. `content-type` is forwarded verbatim; defaults to `application/json` if unset |
-| `body` | `any` | Object/array → JSON-stringified. String → sent as-is. With `encoding: 'base64'` → decoded to bytes |
+| `body` | `any` | Object/array → JSON-stringified. String → sent as-is. With `encoding: 'base64'` → decoded to bytes. A `column()` → the stored bytes (**2026.2.0+**) |
 | `encoding` | `'base64'` | Optional. When set, `body` must be a base64-encoded string and is written as raw bytes |
+
+### Serving a stored file (**2026.2.0+**)
+
+A file kept in a `bytea` column — an image, a PDF, a video, one file of an uploaded package — is served by returning `column(sql, params)` as the `body`. The handler decides who may see the file and sets the headers. The server then reads the value from the workspace in slices and sends it, so the bytes never enter the isolate and the file's size isn't bounded by the isolate's memory:
+
+```javascript
+// server/attachments/[id].js
+export async function GET({ query, column, request }) {
+    const [file] = await query(
+        'SELECT mime_type, name, version FROM attachments WHERE id = $1',
+        [request.params.id]
+    );
+    if (!file) return { status: 404, body: { error: 'Not found' } };
+    return {
+        status: 200,
+        headers: {
+            'content-type': file.mime_type,
+            'content-disposition': `inline; filename="${file.name}"`,
+            etag: `"${file.version}"`
+        },
+        body: column('SELECT data FROM attachments WHERE id = $1', [request.params.id])
+    };
+}
+```
+
+- **The statement selects exactly one row, with the `bytea` value as its first column.** It can only read (it is wrapped in a subquery), and it is executed once for each slice of a large value, so look the row up by its key and pass plain values as parameters — strings, numbers, booleans, `null`. An upload handle is not accepted here.
+- **Status and headers are the handler's.** `content-type` defaults to `application/octet-stream`, not `application/json`. `Content-Length` is always the value's own length, whatever the handler set.
+- **No row, or a `NULL` value, answers `404`** with `{ "error": "Not found" }`. Check the row yourself first, as above, when the `404` should carry your own body.
+- **Several rows, a first column that isn't `bytea`, or a failing statement answers `500`.** The caller is told nothing more; the reason is in the App's Logs tab as `column(): …`.
+- **Byte ranges.** A `GET` answered `200` honors a single `Range` with `206` and `Content-Range`, reading only the bytes asked for, so `<video>` and `<audio>` can seek and a download can resume. A range past the end answers `416`. When the handler sets an `etag` header, `If-Range` is checked against it. Types the server compresses on the way out (`text/*`, JSON, SVG) are always sent whole.
+- **`respond()` takes a column body too**, and `return column(sql, params)` on its own is a `200` of `application/octet-stream`.
+- **No `encoding` beside it.** `encoding: 'base64'` with a column body fails the handler.
+- **`webhooks/` handlers get `column()` as well.** Magic Reports have no workspace, so it doesn't apply there.
+- **On a `config.cache` route** a column body is never tagged or stored (`X-Informer-Cache: bypass; reason=download`), and the handler is called for every request. Set your own `cache-control` for the browser.
+
+**Store large media uncompressed.** Postgres compresses a `bytea` column by default, and reaching a slice in the middle of a compressed value means decompressing it from the start. For video and other files that are already compressed, put this in the migration that creates the table, before any file is loaded (it applies to values written afterward):
+
+```sql
+ALTER TABLE attachments ALTER COLUMN data SET STORAGE EXTERNAL;
+```
+
+**Which way to send bytes:**
+
+| The bytes are… | Return |
+|---|---|
+| a file in a `bytea` column, any size, loaded by a page (`<img>`, `<video>`, a link, an `<iframe>`) | a `column()` body |
+| made by the handler and small (a generated icon, a few KB of PDF) | `encoding: 'base64'` |
+| a large export the person saves once (CSV, JSONL) | a staged download — `streams.md` |
+
+**Below 2026.2.0** `column` is `undefined` in the handler bag, so calling it throws a `TypeError`. There is no `platform.capabilities` flag for it. Either declare `requires: { informer: '>=2026.2.0' }` in `informer.yaml`, or detect it and fall back to a base64 body for files small enough to pass through the isolate:
+
+```javascript
+export async function GET({ query, column, request }) {
+    if (typeof column === 'function') {
+        return { status: 200, headers: { 'content-type': 'image/png' }, body: column('SELECT data FROM logos WHERE id = $1', [request.params.id]) };
+    }
+    // translate(): encode() wraps base64 at 76 characters, which the strict check on the body rejects
+    const [row] = await query(`SELECT translate(encode(data, 'base64'), E'\\n', '') AS data FROM logos WHERE id = $1`, [request.params.id]);
+    if (!row) return { status: 404, body: { error: 'Not found' } };
+    return { status: 200, headers: { 'content-type': 'image/png' }, body: row.data, encoding: 'base64' };
+}
+```
 
 ## Using `query()`
 
@@ -394,7 +457,7 @@ export async function POST({ query, fetch, respond, request }) {
 **Key behavior:**
 
 - Only the **first** `respond()` call takes effect — subsequent calls are ignored
-- `respond()` accepts the same shapes as a synchronous return: a plain value (wrapped as 200 JSON), a response object (`{ status, body, headers? }`), or a binary response (`{ status, headers, body, encoding: 'base64' }`) — see [Return Values](#return-values) for the full shape table
+- `respond()` accepts the same shapes as a synchronous return: a plain value (wrapped as 200 JSON), a response object (`{ status, body, headers? }`), a binary response (`{ status, headers, body, encoding: 'base64' }`), or a stored file (`{ status, headers, body: column(sql, params) }`, **2026.2.0+**) — see [Return Values](#return-values) for the full shape table
 - The isolate, database connection, and timeout all remain active until the handler fully returns (or times out). The timeout counts from the request, not from the reply
 - If background work throws an error after `respond()`, it does **not** affect the already-sent response. **2026.1.4+** the throw, or a timeout kill while still working after `respond()`, is written to the App's Logs tab (`Failed after respond(): …` / `Stopped at the N ms timeout while still working after respond()`) and to the invocation row's `error`; before that it reached only the server log
 - **2026.1.4+** The work after `respond()` is billed: when it ends, the remainder is metered as app compute and the invocation row's `durationMs` is corrected to the whole run. Before that only the time up to the reply was recorded
@@ -763,7 +826,7 @@ Server handlers run in a sandboxed V8 isolate. This means:
 - **No filesystem** — use `query()` for persistence (a `cli/` command in a session reaches the person's own folders through `client.files` — `cli.md`)
 - **No `URL` or `URLSearchParams`** — the isolate has JavaScript's built-ins, not the browser's or Node's web APIs, so `new URL(...)` throws a `ReferenceError` (inside a `try` it fails silently). Take addresses apart with a regex or string methods, and build query strings with `encodeURIComponent`. There is no `request.url` either; read `request.path` / `request.query` / `request.params`, and `request.app` for the App's own addresses.
 - **`fetch()` returns binary as a base64 envelope** — a response under 400 that isn't JSON, `text/*` or an event stream (SVG and `.wasm` included) arrives as `{ status, body, encoding: 'base64', contentType, headers }`; an empty one has no `encoding`. Forward it as-is, or decode bytes with `atob()` + `charCodeAt` (never `base64Decode()`, which returns UTF-8 text). See pitfall 5 under [Using `fetch()`](#using-fetch).
-- **Files and large data bypass the isolate** — `uploads` / `downloads` handles move bytes host-side (staging store ↔ Postgres ↔ browser); only `text()` / `json()` / `base64()` / `extractText()` bring bytes in, capped at 10 MB. A handle as `context.<slot>.request()` `data` / `form`, or `into`, moves bytes between the staging store and an integration host-side too. See `streams.md`.
+- **Files and large data bypass the isolate** — `uploads` / `downloads` handles move bytes host-side (staging store ↔ Postgres ↔ browser); only `text()` / `json()` / `base64()` / `extractText()` bring bytes in, capped at 10 MB. A handle as `context.<slot>.request()` `data` / `form`, or `into`, moves bytes between the staging store and an integration host-side too. See `streams.md`. A `column()` body (**2026.2.0+**) sends a stored `bytea` value to the browser host-side as well: [Serving a stored file](#serving-a-stored-file-202620).
 - **`load()` and `schedule()` hand work to the host** — a load is a task outside the isolate, so the route returns `{ id, status: 'queued' }` at once and its timeout does not bound the load. `schedule()` timers live in the server process and are lost on restart, so a minute-cron automation stays the durable sweeper. Below 2026.2.0 neither is in the bag. See `warehouse-etl.md`.
 - **`embed()` is bounded** — at most 100,000 characters per call and 100 calls per handler invocation, and refused once the app's compute budget is exhausted. Every call is billed, so embed a corpus in the `embeddings/` pump, not per request. See `embeddings.md`.
 - **`btoa()` and `atob()` are available** — base64 encode/decode strings (Latin-1 only, per spec)
@@ -930,5 +993,7 @@ Server routes run locally during `npm run dev` via Vite's `ssrLoadModule()`. The
 No extra configuration is needed beyond having `.env` set up with `INFORMER_URL` and credentials. If your handlers use `query()`, ensure `migrations/` exists so the workspace is auto-provisioned (see `persistence.md`).
 
 **Not emulated in dev.** The dev handler bag carries `request`, `context`, `query`, `fetch`, `respond`, `emit`, `broadcast`, `notify`, `email`, `embed`, `crypto`, `markdown`, `uploads`, `downloads`, `log`, `env`, and `platform` — but not `transaction()`, `extractText()`, or the `base64*` helpers. A handler that uses one of those works only against a deployed app. With plugin 2.15.0+ the dev bag also carries `jwt` and (in `server/` handlers) `accounts`, whose methods all throw (`jwt_failed`, `accounts_unavailable`) with a message to deploy; with older plugins both are `undefined` in dev. `config.crossSite`, `public:` serving and allowed sites are not mirrored either (`platform.capabilities.publicAccess` / `accounts` / `embedding` are `false`) — see `app-standards.md`. `config.action` adds nothing to Informer's menus in dev, and `fetch()` there reads as the developer with no whitelist and no grant, so it reaches more than a deployed action can: a read that works in dev may answer `403` once deployed. Test actions against a deployed App. From plugin 2.11.0 the dev server also runs `channels/` handlers (`join` / `joined` / `leave` / event exports) and the page's `send()` — see `channels.md`.
+
+**`column()` in dev** needs plugin **2.16.0+**, which reads the value from the dev workspace in slices and answers byte ranges as the server does. Below it `column` is `undefined` in the dev bag, so the `typeof column === 'function'` fallback above is what `npm run dev` takes. A deploy is unaffected by the plugin version.
 
 `embed()` is present but throws: the dev mirror reports `platform.capabilities.embeddings === false` and the pump never runs locally, so an app sees in dev exactly what it sees on an install without the feature — a written explanation rather than a bare "embed is not a function". **Feature-detect on `platform?.capabilities?.embeddings`, not `typeof embed`**, which only distinguishes an older server (no `embed` at all) from a newer one; keep the optional chaining, since an older server has no `platform` either. See `embeddings.md`. **2026.1.4+**, plugin **2.12.0+**: `informer({ mock: { platform: { capabilities: { embeddings: true } } } })` binds the dev `embed()` to the deployed app's `_embed` route instead; what that needs, costs, and does not do is under Feature detection in `embeddings.md`.
