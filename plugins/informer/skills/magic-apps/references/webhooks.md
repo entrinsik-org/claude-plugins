@@ -25,6 +25,8 @@ File paths under `webhooks/` map to URL routes, same pattern as `server/`:
 | `webhooks/stripe/payment.js` | `/stripe/payment` | `/api/apps/{id}/_hook/stripe/payment` |
 | `webhooks/slack/commands.js` | `/slack/commands` | `/api/apps/{id}/_hook/slack/commands` |
 
+**2026.2.0+** A final `[...param]` segment takes the rest of the path here too (`webhooks/relay/[...path].js`), with the rules in `server-routes.md`, Catch-all routes.
+
 ## Handler Structure
 
 Webhook handlers use the same export pattern as server routes. The handler context includes `crypto` for HMAC verification and `request.rawBody` for the original request bytes:
