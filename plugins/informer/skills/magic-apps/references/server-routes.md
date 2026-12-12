@@ -4,7 +4,7 @@
 >
 > **Not in this file:** public token-gated webhook endpoints — see `webhooks.md`. Agent tool handlers — see `agents.md` (they share the same sandbox, so this file is the authoritative sandbox reference). Live broadcast to open pages (`broadcast()`, `channels/` handlers, the page-side `channel()` API) — see `channels.md`. The typed dep proxy (`context.<slot>.<method>()`) — see SKILL.md "Accessing Your Dependencies". Commands people run from a terminal (`cli/`, `reply()`, `follow()`, `client`) — see `cli.md`. Caching `GET` responses with `config.cache` (`ETag` / `304`, `ttl`, `tables`, CDN `edge`) — see `response-cache.md`. Signing and checking tokens in depth (`jwt`, `keys:`, the JWKS), outside sign-ins (`accounts.*`), forms other sites post (`config.crossSite`), allowed sites — see `app-standards.md`.
 >
-> **Availability:** `server/` routes ship in every App release (2026.1.0+), so there is nothing to detect for the folder itself. Later additions carry their floor inline: bare `/api/{path}` routes and origin mode **2026.1.2+**, the `platform` descriptor **2026.1.4+** (absent below it, so read `platform?.version` / `platform?.capabilities`), and `notify()` reaching the installed app, `jwt`, `accounts`, `config.crossSite` and `config.action` **2026.2.0+**. Below a floor, follow that section's fallback.
+> **Availability:** `server/` routes ship in every App release (2026.1.0+), so there is nothing to detect for the folder itself. Later additions carry their floor inline: bare `/api/{path}` routes and origin mode **2026.1.2+**, the `platform` descriptor **2026.1.4+** (absent below it, so read `platform?.version` / `platform?.capabilities`), and `notify()` reaching the installed app, `notify()` recipients beyond a username string (a user object, an app account's id), `jwt`, `accounts`, `config.crossSite` and `config.action` **2026.2.0+**. Below a floor, follow that section's fallback.
 
 Apps can include **server-side JavaScript handlers** that run on the Informer server in sandboxed V8 isolates. These handlers have direct access to the app's Postgres workspace and can make authenticated API calls — ideal for business logic, data transformations, webhooks, or anything that shouldn't run in the browser.
 
@@ -71,7 +71,7 @@ Each handler function receives a single context object with these properties:
 | `uploads` | `object` | Resolve a file the page staged with `__INFORMER__.upload()` — `uploads.get(id)` returns a handle (`copyInto(table)`, `text()`, `json()`, `extractText()`, `discard()`; the handle itself binds as a `bytea` query parameter). Bytes never enter the isolate. A handle also goes out as the `data` or a `form` field of `context.<slot>.request()` — the host streams it to the integration. See `streams.md`. **2026.1.4+** |
 | `downloads` | `object` | Stage bytes for the browser — `downloads.create({ filename })` returns a handle (`fromQuery(sql)`, `writeRows(rows)`, `write(chunk)`, `end()`, `url`); return it or `respond()` with it to stream it as the response. `context.<slot>.request({ …, into: dl })` fills and seals it from an integration's response (`into: 'upload'` stages a fresh upload instead). See `streams.md`. **2026.1.4+** |
 | `embed` | `async (useCase, text) => { embedding, revision }` | Query-time vector from the platform embedding model, scoped to a declared `embeddings/` use case (unknown names throw). Returns an object, not a bare array: `revision` is the stamp the pump writes beside every stored vector, and a search must filter on it as well as ordering by distance, or a repointed model silently returns near-random neighbours. Bounded — 100k characters per call, 100 calls per invocation, refused on an exhausted compute budget. Always a function where the server has it and throws when the app type lacks the capability, so feature-detect on `platform?.capabilities?.embeddings`. See `embeddings.md`. **2026.1.4+** |
-| `notify` | `async (username, message) => { id, subscribed }` | Enqueue a push notification. On an origin-mode server it goes to the recipient's installed copy of this App (a PWA with notifications turned on); otherwise to their Informer GO phones. `subscribed: false` means they have nowhere to receive it. See [Using `notify()`](#using-notify). **2026.2.0+** for the installed-App delivery and `subscribed` |
+| `notify` | `async (to, message) => { id, subscribed }` | Enqueue a push notification. `to` says who — `request.user`, a saved `request.user.id`, or a username — and the server works out whether that is an Informer user or one of the App's accounts. On an origin-mode server it goes to the recipient's installed copy of this App (a PWA with notifications turned on); otherwise to their Informer GO phones. `subscribed: false` means they have nowhere to receive it. See [Using `notify()`](#using-notify). **2026.2.0+** for the installed-App delivery, `subscribed`, and every recipient but a username string |
 | `email` | `async (to, message) => { id }` | Enqueue an email for delivery via the tenant's mail transport. See [Using `email()`](#using-email). |
 | `crypto` | `object` | Cryptographic helpers (all async): `hmac`, `hash`, `randomUUID`, `randomBytes`, `timingSafeEqual`, `verifyHmac`, `encrypt`/`decrypt` (AES-256-GCM), `verify`. See [Using `crypto`](#using-crypto). |
 | `jwt` | `object` | Signed tokens (all async): `sign(keyName, claims, options?)` with one of the App's own `keys:` — the private half never enters the isolate — and `verify(token, { keys, issuer?, audience?, … })` / `decode(token)` for tokens others sign (asymmetric algorithms only, no network: hand it the signer's key set). Failures throw with a stable `err.code` (`jwt_expired`, `jwt_bad_signature`, …). Also in webhooks, agent tools, channel handlers and channel actors. See `app-standards.md`. **2026.2.0+** (absent below it) |
@@ -117,10 +117,17 @@ The following are callable **by name** inside the V8 isolate. `markdown` and `ex
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `request.user.username` | `string` | Login username |
-| `request.user.displayName` | `string` | User's display name |
+| `request.user.username` | `string` | Login username. **Informer users only** |
+| `request.user.displayName` | `string` | User's display name. **Informer users only** |
 | `request.user.email` | `string\|null` | Email address |
-| `request.user.timezone` | `string\|null` | Timezone (e.g. `America/New_York`) |
+| `request.user.timezone` | `string\|null` | Timezone (e.g. `America/New_York`). **Informer users only** |
+| `request.user.id` | `string` | **2026.2.0+, origin mode.** The person's account id in this app (a uuid). Always set for one of the app's own accounts; for an Informer user only on a request from the app's own pages |
+| `request.user.issuer` | `string` | **2026.2.0+, origin mode.** Where the person signed in: `informer`, `local`, `oidc:<name>`, `realm:<digest>`. Set whenever `id` is |
+| `request.user.subject` | `string` | **2026.2.0+, origin mode.** The issuer's own id for the person (an Informer user's username). Set whenever `id` is |
+| `request.user.name` | `string\|null` | **2026.2.0+, origin mode.** Display name. Set whenever `id` is |
+| `request.user.claims` | `object` | **2026.2.0+, origin mode.** What the issuer said about the person; `{}` for an Informer user. Set whenever `id` is |
+
+One of the app's own accounts (`accounts:`) has no `username`, `displayName` or `timezone`, so code that serves both kinds of person reads `id`, `name` and `email` — see `accounts-and-login.md` for the unified shape.
 
 ## Sanitized Request Inputs
 
@@ -578,6 +585,28 @@ An action names no other App and no URL directly: `{ link, params }` reaches whi
 
 Enqueue a push notification. Returns immediately; delivery happens asynchronously. The notification carries this app's name, and tapping it opens this app, optionally deep-linking via `path`. Only users who can open the app receive it (**2026.2.0+**; older servers deliver to anyone named).
 
+### Who to notify (**2026.2.0+**; below it, a username string only)
+
+Say who, and `notify()` works out what kind of person that is. Never branch on whether the recipient is an Informer user or one of the app's own accounts (`accounts:` — see `accounts-and-login.md`):
+
+```javascript
+await notify(request.user, { title: 'Export ready' });        // whoever made this request
+await notify(order.placed_by, { title: 'Order shipped' });    // request.user.id ?? request.user.username, saved earlier
+await notify('jane', { title: 'Order needs approval' });      // an Informer user by username
+```
+
+| Recipient | Reaches |
+|-----------|---------|
+| `request.user` — or `run.user` in an agent tool | That person |
+| An id string — the `request.user.id` your code saw | The account of this app with that id. An Informer user's id reaches them as their username does |
+| `account:<id>` — the recipient the Outbox and the messages API show for a message to an account | The same account as its bare id |
+| A username string | That Informer user, whether or not they have ever opened the app |
+| `{ account: id }` | The account with that id and no one else. An id that is no account of this app goes `dead`, where a bare string would be tried as a username. Throws when `id` is not a uuid |
+
+To notify someone later, store `request.user.id ?? request.user.username` and pass it back as it is. An app account always has an `id`; an Informer user has one only on a request from the app's own pages on an origin-mode server, and none under `npm run dev`, in `channels/` handlers, on a path-mode server, or when an App API key, an outside application's sign-in or another App's `request()` calls the route. A string that is the id of one of this app's accounts is that account; any other string is a username, so either value reaches the right person.
+
+**Below 2026.2.0** `notify()` takes a username string and nothing else (bulk items take `username`): pass `request.user.username`. App accounts are 2026.2.0 themselves, so below it there is none to reach.
+
 Where it arrives depends on the server — read `platform.originMode` in the handler bag (`window.__INFORMER__.platform.originMode` on the page):
 
 - **Origin mode, 2026.2.0+:** the recipient's **installed** copy of this app — added to the Home Screen, or installed from the browser — with notifications turned on. Installing the app is how a user opts in, and the notification shows the app's own icon and name. A user who has not installed it and turned notifications on receives nothing, so check `subscribed` and fall back to `email()`.
@@ -608,22 +637,24 @@ const { ids, queued, unsubscribed } = await notify([
     { username: 'jane', title: 'Report Ready', body: 'Your Q1 report is ready' },
     { username: 'bob', title: 'Report Ready', body: 'Your Q1 report is ready' },
 ]);
-// unsubscribed: usernames with nowhere to receive it (2026.2.0+; absent below)
+// unsubscribed: recipients with nowhere to receive it (2026.2.0+; absent below)
 ```
+
+**2026.2.0+:** an item takes `to` in place of `username` — any recipient from the table above (`{ to: order.placed_by, title: … }`, `{ to: request.user, title: … }`). `username` still works and is read the same way, and `account` is the explicit form. An item with no recipient rejects the whole call, before anything is queued. `unsubscribed` names each recipient as the app gave it: the string, or a user object's username (its id when it has no username).
 
 **Parameters (single):**
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `username` | string | Informer username to notify |
+| `to` | string \| object | Who to notify — see "Who to notify" above. Below 2026.2.0, an Informer username string |
 | `message.title` | string | **Required.** Notification title |
 | `message.body` | string | Notification body text |
 | `message.path` | string | Deep link within the app (e.g. `/orders/123`). Resolves against this app's view URL on tap. |
 | `message.data` | object | Custom data (values coerced to strings). Keep it small: an installed app's notification must fit in about 4 KB. The keys `appId`, `appName` and `appPath` are the platform's — values the app sets for them are replaced or dropped, so deep-link with `path`, not `data.appPath`. |
 
-**Bulk:** Array of `{ username, title, body, path?, data? }` objects.
+**Bulk:** Array of `{ to, title, body, path?, data? }` objects (`username` or `account` in place of `to`).
 
-Messages are retried up to 3 times on failure, then moved to `dead` status. **2026.2.0+:** some failures go `dead` at once, since retrying cannot fix them — the recipient is not a user, their account is disabled, they cannot open the app, they have no device to receive it (`subscribed: false`), every device it was sent to is gone, the notification was refused as too large, or the License Manager could not say whether it was delivered (`504 lm_indeterminate`; a notification is sent at most once). A License Manager older than 3.3.5 answers every Informer GO send failure that way, so against it nothing is retried. Message history is viewable via `GET /api/apps/{id}/messages`.
+Messages are retried up to 3 times on failure, then moved to `dead` status. **2026.2.0+:** some failures go `dead` at once, since retrying cannot fix them — the recipient is not a user or not an account of this app, their account is disabled, they cannot open the app, an app account's sign-in has ended, they have no device to receive it (`subscribed: false`), every device it was sent to is gone, the notification was refused as too large, or the License Manager could not say whether it was delivered (`504 lm_indeterminate`; a notification is sent at most once). A License Manager older than 3.3.5 answers every Informer GO send failure that way, so against it nothing is retried. Message history is viewable via `GET /api/apps/{id}/messages`.
 
 ### Helping users opt in (**2026.2.0+**, origin mode)
 
@@ -658,11 +689,15 @@ if (state === 'off') {
 // n.disable() turns them off again (resolves 'off')
 ```
 
-`'not-installed'` means a browser tab or the app inside Informer GO — installing is the opt-in, so show install guidance there, not a button. Every method resolves `'unsupported'` on a path-mode server, and for sessions that act for someone else or have no Informer user to notify: a share link, an admin impersonating a user, an app account's sign-in (`accounts:`), and a draft preview (the App Builder's `-draft` origin is not the installed app). Web Push goes through the License Manager's relay, so on a server whose License Manager connection is configured offline every method resolves `'unsupported'` too. Where the License Manager has no relay (one older than 3.3.5), `GET /_app/push` answers `501 web_push_unavailable`: no banner shows and `enable()` resolves `'unsupported'`. Either way nobody can subscribe, so the `email()` fallback carries everything. The installed app never subscribes on its own; on load it only repairs a subscription the browser already holds, so a user's "off" stays off.
+`'not-installed'` means a browser tab or the app inside Informer GO — installing is the opt-in, so show install guidance there, not a button. Every method resolves `'unsupported'` on a path-mode server, and for sessions that act for someone else or have no one to notify: a share link, an admin impersonating a user, and a draft preview (the App Builder's `-draft` origin is not the installed app). A person signed in with one of the app's own accounts (`accounts:` — local, OIDC or a connected realm) turns notifications on like an Informer user. Web Push goes through the License Manager's relay, so on a server whose License Manager connection is configured offline every method resolves `'unsupported'` too. Where the License Manager has no relay (one older than 3.3.5), `GET /_app/push` answers `501 web_push_unavailable`: no banner shows and `enable()` resolves `'unsupported'`. Either way nobody can subscribe, so the `email()` fallback carries everything. The installed app never subscribes on its own; on load it only repairs a subscription the browser already holds, so a user's "off" stays off.
+
+**An app account's notifications last as long as the sign-in that turned them on.** Signing out, a password reset or disabling the account ends them, and `notify()` then answers `subscribed: false` (the message goes `dead`: "sign-in to this app has ended", or "has no notification subscription for this app" when a realm sign-out ended the only device it stored). A local or OIDC account that signs out on one device is signed out on all of them, so its other devices go quiet too; a realm account signs out one device at a time. A realm account's also end, on every device, when the realm's directory removes the person or an administrator changes how the realm signs people in. A session that only ran out ends nothing. Signing in again and opening the installed app restores them with no second "Turn on", and deleting the account removes its subscriptions. Nothing for the app to write: no cleanup at sign-out, no re-subscribe at sign-in.
+
+**A shared device belongs to whoever turned notifications on.** When someone else opens the installed app on that browser, Informer users included, the load-time repair is refused (`PUT /_app/push` answers `409 subscription_belongs_to_another`), the first person stops receiving there, and the page shows the second person `'off'`, with the banner when the app declares it, so they can turn on their own. `enable()` from a click takes the browser over.
 
 **An app that ships its own service worker** must add `importScripts('/_app/push-sw.js');` to it, or its worker replaces the platform's and notifications never show. The failure is silent: `enable()` still subscribes and resolves `'on'`, and `notify()` reports `subscribed: true`, but nothing appears. The platform owns the app's push subscription: one the app makes itself, with its own VAPID key, is replaced the next time the app opens — always send through `notify()`.
 
-**Not emulated in dev.** Under `npm run dev`, `notify()` logs to the console and resolves `{ id }` with no `subscribed`, and `window.__INFORMER__.notifications` is absent, so the feature-detect above lands on `'unsupported'`. Test delivery on a deployed origin-mode server, with the **published** app installed and opened as yourself, not the draft preview.
+**Not emulated in dev.** Under `npm run dev`, `notify()` logs to the console and resolves `{ id }` with no `subscribed` (a `@entrinsik/vite-plugin-informer` that predates the 2026.2.0 recipients takes a username string only, and throws on `request.user` and on a bulk item's `to` or `account`; until a plugin release carries them, pass `request.user.username` in dev), and `window.__INFORMER__.notifications` is absent, so the feature-detect above lands on `'unsupported'`. Test delivery on a deployed origin-mode server, with the **published** app installed and opened as yourself, not the draft preview.
 
 ## Using `email()`
 
