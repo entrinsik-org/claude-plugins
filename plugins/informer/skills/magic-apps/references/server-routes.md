@@ -1,10 +1,10 @@
 # Server-Side Routes
 
-> **Load this reference when:** writing handler files under `server/`, working with the V8 sandbox helpers (`query`, `transaction`, `fetch` and its base64 envelope for binary responses, `respond`, `notify`, `email`, `log`, `crypto`, `jwt`, `accounts`, the base64/markdown/extractText globals), reading `request` (including `request.app` for the App's own addresses), configuring per-handler `timeout`, `roles` or `crossSite`, offering a route as an action in Informer's own menus on Datasets, Reports, Jobs and other items (`config.action`, `export const form`), wiring frontend calls to `/api/...`, or sending push notifications and helping users opt in (`notify()`, `notifications:` in `informer.yaml`, `window.__INFORMER__.notifications`, an app service worker's `importScripts('/_app/push-sw.js')`).
+> **Load this reference when:** writing handler files under `server/`, serving paths of unknown depth from one handler (a `[...param]` catch-all), working with the V8 sandbox helpers (`query`, `transaction`, `fetch` and its base64 envelope for binary responses, `respond`, `notify`, `email`, `log`, `crypto`, `jwt`, `accounts`, the base64/markdown/extractText globals), reading `request` (including `request.app` for the App's own addresses), configuring per-handler `timeout`, `roles` or `crossSite`, offering a route as an action in Informer's own menus on Datasets, Reports, Jobs and other items (`config.action`, `export const form`), wiring frontend calls to `/api/...`, or sending push notifications and helping users opt in (`notify()`, `notifications:` in `informer.yaml`, `window.__INFORMER__.notifications`, an app service worker's `importScripts('/_app/push-sw.js')`).
 >
 > **Not in this file:** public token-gated webhook endpoints — see `webhooks.md`. Agent tool handlers — see `agents.md` (they share the same sandbox, so this file is the authoritative sandbox reference). Live broadcast to open pages (`broadcast()`, `channels/` handlers, the page-side `channel()` API) — see `channels.md`. The typed dep proxy (`context.<slot>.<method>()`) — see SKILL.md "Accessing Your Dependencies". Commands people run from a terminal (`cli/`, `reply()`, `follow()`, `client`) — see `cli.md`. Caching `GET` responses with `config.cache` (`ETag` / `304`, `ttl`, `tables`, CDN `edge`) — see `response-cache.md`. Signing and checking tokens in depth (`jwt`, `keys:`, the JWKS), outside sign-ins (`accounts.*`), forms other sites post (`config.crossSite`), allowed sites — see `app-standards.md`.
 >
-> **Availability:** `server/` routes ship in every App release (2026.1.0+), so there is nothing to detect for the folder itself. Later additions carry their floor inline: bare `/api/{path}` routes and origin mode **2026.1.2+**, the `platform` descriptor **2026.1.4+** (absent below it, so read `platform?.version` / `platform?.capabilities`), and `notify()` reaching the installed app, `jwt`, `accounts`, `config.crossSite` and `config.action` **2026.2.0+**. Below a floor, follow that section's fallback.
+> **Availability:** `server/` routes ship in every App release (2026.1.0+), so there is nothing to detect for the folder itself. Later additions carry their floor inline: bare `/api/{path}` routes and origin mode **2026.1.2+**, the `platform` descriptor **2026.1.4+** (absent below it, so read `platform?.version` / `platform?.capabilities`), and `notify()` reaching the installed app, `jwt`, `accounts`, `config.crossSite`, `config.action` and `[...param]` catch-all paths **2026.2.0+**. Below a floor, follow that section's fallback.
 
 Apps can include **server-side JavaScript handlers** that run on the Informer server in sandboxed V8 isolates. These handlers have direct access to the app's Postgres workspace and can make authenticated API calls — ideal for business logic, data transformations, webhooks, or anything that shouldn't run in the browser.
 
@@ -27,9 +27,39 @@ File paths under `server/` map to URL routes:
 | `server/orders/index.js` | `/orders` | `/api/orders` |
 | `server/orders/[id].js` | `/orders/:id` | `/api/orders/abc123` |
 | `server/orders/[id]/approve.js` | `/orders/:id/approve` | `/api/orders/abc123/approve` |
+| `server/files/[...path].js` (**2026.2.0+**) | `/files/:path+` | `/api/files/css/theme/site.css` |
 
 - `[param]` segments become dynamic route parameters (available as `request.params.param`)
 - `index.js` files map to the parent directory path
+- **2026.2.0+** a final `[...param]` segment is a catch-all: it takes the rest of the path — see [Catch-all routes](#catch-all-routes-202620)
+
+### Catch-all routes (**2026.2.0+**)
+
+A `[param]` stands for exactly one segment, so a handler that serves a tree of unknown depth — the files of an uploaded package, a docs tree, a proxy to nested paths — needs a catch-all. Name the **last** segment `[...param]`:
+
+```javascript
+// server/files/[pkg]/[...path].js → GET /api/files/7/css/theme/site.css
+export async function GET({ query, request }) {
+    const { pkg, path } = request.params;      // '7', 'css/theme/site.css'
+    const [file] = await query(
+        'SELECT content_type, body FROM package_files WHERE pkg = $1 AND path = $2',
+        [pkg, path]
+    );
+    if (!file) return { status: 404, body: { error: 'Not found' } };
+    return { status: 200, headers: { 'content-type': file.content_type }, body: file.body };
+}
+```
+
+- **Last segment only.** `[...path].js` or a `[...path]/index.js` folder. Anywhere else the deploy fails with a message naming the file; so does a `[name+]` segment.
+- **One or more segments.** `/api/files/7` does not reach the handler above — add `server/files/[pkg]/index.js` to answer it.
+- **The value is one string** — each segment URL-decoded, joined with `/`. Split it yourself if you want the parts.
+- **A route without a catch-all wins.** With `server/files/[pkg]/manifest.js` beside the handler above, `/api/files/7/manifest` goes to `manifest.js`. Between two catch-alls, the one matching more literal segments wins, then the one with more segments before the catch-all.
+- **The value never holds a `.` or `..` segment, or a segment containing `/` or `\`.** A request that would produce one matches no catch-all (an encoded `..%2F` answers `403`), so the value is safe to look up or to append to a path. It is still caller input: pass it to `query()` as a parameter, never into the SQL text.
+- **`webhooks/` takes catch-alls the same way; `channels/` does not** — a channel's `[param]` is always one segment of its name, and a catch-all there fails the deploy.
+- **Not an interface operation.** `config.implements` on a catch-all route gets a deploy warning and the operation is left unmapped, since an interface call refuses `/` in a parameter. In `openapi.json` the route reads `/files/{pkg}/{path}`, with a note on the parameter that it spans segments.
+- Bytes rather than text: return `encoding: 'base64'` as in [Return Values](#return-values).
+
+**Below 2026.2.0** a `[...path].js` file still deploys, but as an ordinary one-segment parameter named `...path`: `/api/files/7/site.css` matches with `request.params['...path']`, and anything deeper is a `404`. There is no `platform.capabilities` flag for it, so either declare `requires: { informer: '>=2026.2.0' }` in `informer.yaml`, or keep to fixed depths: one file per depth (`[p1].js`, `[p1]/[p2].js`, …), each a few lines that join their params and call one shared function imported from a project-local module (see [Imports](#imports)).
 
 ## Handler Structure
 
@@ -820,6 +850,8 @@ my-app/
       [id]/
         approve.js        → POST /orders/:id/approve
         line-items.js     → GET,POST /orders/:id/line-items
+    files/
+      [...path].js        → GET /files/:path+   (2026.2.0+: the rest of the path)
   public/
     favicon.svg
   src/
@@ -928,6 +960,8 @@ Server routes run locally during `npm run dev` via Vite's `ssrLoadModule()`. The
 4. Supports HMR — editing a server handler file takes effect immediately without restarting
 
 No extra configuration is needed beyond having `.env` set up with `INFORMER_URL` and credentials. If your handlers use `query()`, ensure `migrations/` exists so the workspace is auto-provisioned (see `persistence.md`).
+
+**Catch-all routes in dev** need plugin **2.16.0+**, which matches them as the server does. Below it `npm run dev` treats `[...path].js` as a one-segment parameter named `...path`, so deeper paths `404` locally. A deploy is unaffected by the plugin version: the server derives the routes from the uploaded files.
 
 **Not emulated in dev.** The dev handler bag carries `request`, `context`, `query`, `fetch`, `respond`, `emit`, `broadcast`, `notify`, `email`, `embed`, `crypto`, `markdown`, `uploads`, `downloads`, `log`, `env`, and `platform` — but not `transaction()`, `extractText()`, or the `base64*` helpers. A handler that uses one of those works only against a deployed app. With plugin 2.15.0+ the dev bag also carries `jwt` and (in `server/` handlers) `accounts`, whose methods all throw (`jwt_failed`, `accounts_unavailable`) with a message to deploy; with older plugins both are `undefined` in dev. `config.crossSite`, `public:` serving and allowed sites are not mirrored either (`platform.capabilities.publicAccess` / `accounts` / `embedding` are `false`) — see `app-standards.md`. `config.action` adds nothing to Informer's menus in dev, and `fetch()` there reads as the developer with no whitelist and no grant, so it reaches more than a deployed action can: a read that works in dev may answer `403` once deployed. Test actions against a deployed App. From plugin 2.11.0 the dev server also runs `channels/` handlers (`join` / `joined` / `leave` / event exports) and the page's `send()` — see `channels.md`.
 
