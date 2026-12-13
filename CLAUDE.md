@@ -33,9 +33,9 @@ merge sent every other open PR back for a rebase. Now one branch holds the
 bump and the PRs leave those lines alone.
 
 - Work merges into the open release branch, `release/<plugin version>`
-  (`git branch -r --list 'origin/release/*'` after a fetch; `release/5.18.0`
-  was the first). `main` is what customers install, and it moves only when a
-  release branch merges into it.
+  (`git branch -r --no-merged origin/main --list 'origin/release/*'` after a
+  fetch; `release/5.0.0` worked the same way). `main` is what customers
+  install, and it moves only when a release branch merges into it.
 - The release branch is cut from `origin/main` and its first commit is the
   bump, `chore(informer): <version>`. No topic branch touches a version line.
 - Topic branches start from the release branch and rebase onto it, never onto
@@ -45,6 +45,9 @@ bump and the PRs leave those lines alone.
   review land on the release branch.
 - None open? Cut the next one from `origin/main`, commit the bump, and push
   it before opening a PR.
+- When a release branch merges into `main`, retarget any PR still open
+  against it to the next one (`gh pr edit <n> --base release/<next>`),
+  rebase it there, then delete the merged branch.
 
 ## Writing a reference
 
@@ -76,8 +79,8 @@ bump and the PRs leave those lines alone.
   corrections opens as a patch.
 - The manifest `name` is `informer`. Claude Code namespaces skills by that
   name, so it never changes.
-- PRs target the open release branch and use rebase-merge. Only the release
-  branch's own PR targets `main`.
+- PRs target the open release branch and merge with a merge commit. Only the
+  release branch's own PR targets `main`.
 - `.agents/plugins/marketplace.json` mirrors `.claude-plugin/marketplace.json`
   entry for entry; change both together.
 

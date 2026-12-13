@@ -66,6 +66,9 @@ merge sent the others back for a rebase. One branch now carries the bump.
 - It reaches `main` through one PR, merged with a merge commit. That is when
   customers get the update, since `main` is what the marketplace serves.
 - The next release branch is cut from `main` after that, with the next bump.
+  A PR still open against the merged one moves to it
+  (`gh pr edit <n> --base release/<next>`) and rebases there, and then the
+  merged branch is deleted.
 
 ## Available Plugins
 
