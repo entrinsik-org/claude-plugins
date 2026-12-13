@@ -85,6 +85,9 @@ bump and the PRs leave those lines alone.
 
 - `claude plugin validate plugins/informer`. The only accepted warning is the
   missing `author`.
+- A new skill ships with its Codex link: `bash scripts/sync-codex-skills.sh`
+  adds `.agents/skills/<skill>`, and `git status` should show it. Commit it
+  with the skill.
 - Try the skill before pushing: `claude --plugin-dir plugins/informer`, then
   ask for something the new section should answer and check the right
   reference loads. Ask once more with a target version below the floor and
