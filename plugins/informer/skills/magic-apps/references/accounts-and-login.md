@@ -34,7 +34,8 @@ Whatever the door, your handlers see the same thing:
 
 ```js
 request.user = {
-    id,        // stable account uuid — key your data on this
+    id,        // stable account uuid — key your data on this. An Informer user has one only on a request
+               // from the app's own pages on an origin-mode server (see server-routes.md → request.user)
     issuer,    // 'informer' | 'local' | 'oidc:<name>' | 'realm:<digest>' | 'app:<callerAppId>'
     subject,   // identity at the issuer (username / email / oidc sub / caller account id)
     email, name, claims
@@ -442,9 +443,10 @@ is (an account always has an `id`; an Informer user sometimes has only a
 `username`). The server works out whether a recipient is an account or an
 Informer user, so no code branches on `issuer`. Their notifications last as
 long as the sign-in that turned them on (a sign-out, a password reset or
-disabling the account ends them, and so does the realm's directory removing a
-realm account's person; signing in again and opening the installed app
-restores them). See `server-routes.md` → "Using `notify()`".
+disabling the account ends them; for a realm account so does its directory
+removing the person, a change to how the realm signs people in, or a change
+to the tenant's second-factor policy; signing in again and opening the
+installed app restores them). See `server-routes.md` → "Using `notify()`".
 
 ## Hard limits to design around
 
