@@ -1,6 +1,6 @@
 # App Accounts, Public Serving & Login (App API v2 origins)
 
-> **Load this reference when:** people should sign in with their organization's identity provider (Entra, Okta, Google, any SSO the tenant has set up) on the app's own page, with no Informer screens (`accounts.tenant`, `/_auth/providers`, the app's Single sign-on section, Informer users vs app accounts); reading what the identity provider or SCIM says about a person (custom user fields: department, manager, location); serving pages or routes to people who aren't signed in (`public: true`, `server/public/**`), giving the app its own sign-up/login (`accounts.issuers.local`, `/_auth/*`, password reset), OIDC sign-in (`/_auth/oidc/{name}`, Sign in with Apple's names and emails with `responseMode: form_post`), "Sign in with Informer" (`/_auth/informer`), accepting other apps' users (`accounts.accept`), or reading the unified `request.user` / `request.roles`.
+> **Load this reference when:** people should sign in with their organization's identity provider (Entra, Okta, Google, any SSO the tenant has set up) on the app's own page, with no Informer screens (`accounts.tenant`, `/_auth/providers`, the app's Single sign-on section, Informer users vs app accounts); reading what the identity provider or SCIM says about a person (custom user fields: department, manager, location); serving pages or routes to people who aren't signed in (`public: true`, `server/public/**`), giving the app its own sign-up/login (`accounts.issuers.local`, `/_auth/*`, password reset), OIDC sign-in (`/_auth/oidc/{name}`, Sign in with Apple's names and emails with `responseMode: form_post`), "Sign in with Informer" (`/_auth/informer`), accepting other apps' users (`accounts.accept`), reading the unified `request.user` / `request.roles`, or sending a push notification to one of the app's own accounts (`notify()` — the recipe itself is in `server-routes.md`).
 >
 > **Not in this file:** a sign-in that leaves the App and comes back (`accounts.beginSignIn` / `finishSignIn`), forms another site posts (`config.crossSite`), signing and checking tokens (`keys:`, `jwt`), another site showing the App in a frame (`embedding:`, Allowed sites), and the LTI 1.3 gateway example — see `app-standards.md`. Token-gated machine callbacks — see `webhooks.md`.
 >
@@ -34,7 +34,8 @@ Whatever the door, your handlers see the same thing:
 
 ```js
 request.user = {
-    id,        // stable account uuid — key your data on this
+    id,        // stable account uuid. An Informer user has one only on a request from the app's own pages on an
+               // origin-mode server, so key data on username ?? id (see server-routes.md → request.user)
     issuer,    // 'informer' | 'local' | 'oidc:<name>' | 'realm:<digest>' | 'app:<callerAppId>'
     subject,   // identity at the issuer (username / email / oidc sub / caller account id)
     email, name, claims
@@ -431,6 +432,21 @@ refuses edits on `informer`-issuer rows — manage those under Sharing. An
 Informer-users connection's default role is one of those shares, made when
 a person signs in through it; disconnecting the provider withdraws it and
 leaves every other grant.
+
+## Notifying an account
+
+A person signed in with a `local`, `oidc:*` or `realm:*` account turns push
+notifications on in the installed app like an Informer user, and `notify()`
+reaches them: `notify(request.user, …)` for whoever made the request, or the
+`request.user.id ?? request.user.username` the app stored, passed back as it
+is (an account always has an `id`; an Informer user sometimes has only a
+`username`). The server works out whether a recipient is an account or an
+Informer user, so no code branches on `issuer`. Their notifications last as
+long as the sign-in that turned them on (a sign-out, a password reset or
+disabling the account ends them; for a realm account so does its directory
+removing the person, a change to how the realm signs people in, or a change
+to the tenant's second-factor policy; signing in again and opening the
+installed app restores them). See `server-routes.md` → "Using `notify()`".
 
 ## Hard limits to design around
 
