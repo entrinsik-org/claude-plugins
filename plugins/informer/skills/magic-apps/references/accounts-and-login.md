@@ -65,7 +65,7 @@ public: true          # host page + compiled assets serve ANONYMOUSLY
   public routes are the human surface.
 - A **`POST` under `server/public/` with `config.crossSite: true`** takes a
   form another site posts (an LTI launch, a payment provider's return), always
-  signed out whatever cookie rides; every other cross-site post is refused.
+  signed out whatever cookie rides; every other cross-site post to the app's routes is refused.
   See `app-standards.md`.
 
 Being a real origin, a public app can also ship a web-app manifest, a
@@ -341,12 +341,30 @@ a person's name and email only as a form post from its own site, and refuses
 the `name email` scopes on the plain redirect. Declare both:
 
 ```yaml
+accounts:
+  issuers:
+    oidc:
       apple:
         discovery: https://appleid.apple.com/.well-known/openid-configuration
         clientId: com.example.signin        # the Services ID
         scope: openid name email
         responseMode: form_post             # Apple answers with POST /_auth/oidc/apple/callback
+        defaultRole: member                 # Apple sends no group claim for roleClaim
 ```
+
+Before anyone signs in, have all of this in place. The first sign-in is the
+one that carries the name, and a sign-in refused after Apple's post loses it
+for good:
+
+- **The Return URL.** The Services ID lists
+  `https://<the App's origin>/_auth/oidc/apple/callback`, exactly what the
+  start sends as `redirect_uri`.
+- **The client secret.** `OIDC_APPLE_CLIENT_SECRET` (or `clientSecretEnv`)
+  in the App's environment is sent to Apple's token endpoint as is. Apple's
+  client secret is an ES256 JWT the author signs with their Sign in with
+  Apple key, valid for at most 6 months (Apple's docs: "Creating a client
+  secret"). Once it lapses, every sign-in ends in
+  `/?auth_error=oidc_exchange_failed` until a new one is saved.
 
 - `responseMode: form_post` makes the start ask for `response_mode=form_post`
   and opens `POST /_auth/oidc/{name}/callback` for that issuer only (`404`
@@ -358,10 +376,12 @@ the `name email` scopes on the plain redirect. Declare both:
   Lax, which a cross-site post never carries, so every sign-in ends in
   `oidc_state_invalid`.
 - **The name:** Apple posts it (`user`, unsigned) only on a person's FIRST
-  authorization of the app. It fills `request.user.name` only where the
-  account has none and never replaces one, so accounts created earlier with
-  `scope: openid` keep the name they have. The email comes from the signed
-  id_token. A person who picks Hide My Email gets a
+  authorization of the app. It fills `request.user.name` only where neither
+  the signed id_token nor the account has one, and never replaces one.
+  Accounts created earlier with `scope: openid` have no name, and the switch
+  gives them none, since Apple doesn't post `user` again to someone who has
+  already authorized the app: keep a way to ask them for it. The email comes
+  from the signed id_token. A person who picks Hide My Email gets a
   `@privaterelay.appleid.com` address, which accepts mail only from sending
   domains registered with Apple (Sign in with Apple › Email Communication).
 - Apple's cancel (`user_cancelled_authorize`) comes back as
@@ -423,8 +443,11 @@ leaves every other grant.
 - `/_auth` and public serving are origin-mode only.
 - POSTs to `/_auth/*` are CSRF-gated by the Origin header — same-origin
   `fetch` from your own pages passes automatically; naked server-to-server
-  calls are rejected by design (use webhooks for machines). The same
-  `Origin` gate covers the app's API routes, with one opening: a
+  calls are rejected by design (use webhooks for machines). The one
+  exception is a `responseMode: form_post` issuer's
+  `POST /_auth/oidc/{name}/callback`, which the provider posts from its own
+  site and which its signed state, browser cookie and nonce decide (above).
+  The same `Origin` gate covers the app's API routes, with one opening: a
   `config.crossSite` route under `server/public/` (`app-standards.md`).
 - An outside sign-in (an LTI launch, an OAuth-style redirect to another site)
   keeps its `state` and `nonce` with `accounts.beginSignIn` /
