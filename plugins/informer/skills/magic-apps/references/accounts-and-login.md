@@ -1,6 +1,6 @@
 # App Accounts, Public Serving & Login (App API v2 origins)
 
-> **Load this reference when:** people should sign in with their organization's identity provider (Entra, Okta, Google, any SSO the tenant has set up) on the app's own page, with no Informer screens (`accounts.tenant`, `/_auth/providers`, the app's Single sign-on section, Informer users vs app accounts); reading what the identity provider or SCIM says about a person (custom user fields: department, manager, location); serving pages or routes to people who aren't signed in (`public: true`, `server/public/**`), giving the app its own sign-up/login (`accounts.issuers.local`, `/_auth/*`, password reset), OIDC sign-in (`/_auth/oidc/{name}`), "Sign in with Informer" (`/_auth/informer`), accepting other apps' users (`accounts.accept`), or reading the unified `request.user` / `request.roles`.
+> **Load this reference when:** people should sign in with their organization's identity provider (Entra, Okta, Google, any SSO the tenant has set up) on the app's own page, with no Informer screens (`accounts.tenant`, `/_auth/providers`, the app's Single sign-on section, Informer users vs app accounts); reading what the identity provider or SCIM says about a person (custom user fields: department, manager, location); serving pages or routes to people who aren't signed in (`public: true`, `server/public/**`), giving the app its own sign-up/login (`accounts.issuers.local`, `/_auth/*`, password reset), OIDC sign-in (`/_auth/oidc/{name}`, Sign in with Apple's names and emails with `responseMode: form_post`), "Sign in with Informer" (`/_auth/informer`), accepting other apps' users (`accounts.accept`), or reading the unified `request.user` / `request.roles`.
 >
 > **Not in this file:** a sign-in that leaves the App and comes back (`accounts.beginSignIn` / `finishSignIn`), forms another site posts (`config.crossSite`), signing and checking tokens (`keys:`, `jwt`), another site showing the App in a frame (`embedding:`, Allowed sites), and the LTI 1.3 gateway example — see `app-standards.md`. Token-gated machine callbacks — see `webhooks.md`.
 >
@@ -335,6 +335,40 @@ runs the full authorization-code flow (state/nonce CSRF, JWKS-verified
 id_token) and JIT-creates the account on first login. The client secret
 lives in the app's **encrypted environment** (Environment tab / CLI), never
 the manifest.
+
+**Sign in with Apple — names and emails (2026.2.0+, I5-13810).** Apple sends
+a person's name and email only as a form post from its own site, and refuses
+the `name email` scopes on the plain redirect. Declare both:
+
+```yaml
+      apple:
+        discovery: https://appleid.apple.com/.well-known/openid-configuration
+        clientId: com.example.signin        # the Services ID
+        scope: openid name email
+        responseMode: form_post             # Apple answers with POST /_auth/oidc/apple/callback
+```
+
+- `responseMode: form_post` makes the start ask for `response_mode=form_post`
+  and opens `POST /_auth/oidc/{name}/callback` for that issuer only (`404`
+  for others). The post is exempt from the origin's `Origin` check and is
+  decided by the same signed state, browser cookie, one-time claim and nonce
+  as the GET. It answers `303` to the landing path.
+- **Needs an `https` App origin.** The browser binding is
+  `__Host-app_oidc_post_txn`, `SameSite=None`; on plain http it falls back to
+  Lax, which a cross-site post never carries, so every sign-in ends in
+  `oidc_state_invalid`.
+- **The name:** Apple posts it (`user`, unsigned) only on a person's FIRST
+  authorization of the app. It fills `request.user.name` only where the
+  account has none and never replaces one, so accounts created earlier with
+  `scope: openid` keep the name they have. The email comes from the signed
+  id_token. A person who picks Hide My Email gets a
+  `@privaterelay.appleid.com` address, which accepts mail only from sending
+  domains registered with Apple (Sign in with Apple › Email Communication).
+- Apple's cancel (`user_cancelled_authorize`) comes back as
+  `/?auth_error=oidc_denied`.
+- A server without I5-13810 (earlier 2026.2.0 builds) drops `responseMode`
+  at deploy and takes only the redirect: keep `scope: openid` there (no name
+  or email), or Apple refuses the sign-in.
 
 ## Sign in with Informer
 
