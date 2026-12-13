@@ -220,7 +220,7 @@ export async function GET({ query }) {
 **Binary response** — set `encoding: 'base64'` to send raw bytes (images, PDFs, file downloads). The body is decoded from base64 before being written to the HTTP response, and the `content-type` you set on `headers` is sent as-is:
 ```javascript
 // Types a browser shows without running anything the uploader wrote
-const INLINE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|audio\/|video\/)/;
+const INLINE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|(audio|video)\/[\w.-]+)(\s*;[^,]*)?$/i;
 
 export async function GET({ query, request }) {
     const [row] = await query(
@@ -234,7 +234,7 @@ export async function GET({ query, request }) {
         status: 200,
         headers: {
             'content-type': inline ? row.mime_type : 'application/octet-stream',
-            'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(row.name)}`,
+            'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(row.name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase())}`,
             'x-content-type-options': 'nosniff'
         },
         body: row.data,
@@ -261,7 +261,7 @@ A file kept in a `bytea` column — an image, a PDF, a video, one file of an upl
 ```javascript
 // server/attachments/[id].js
 // Types a browser shows without running anything the uploader wrote
-const INLINE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|audio\/|video\/)/;
+const INLINE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|(audio|video)\/[\w.-]+)(\s*;[^,]*)?$/i;
 
 export async function GET({ query, column, request }) {
     const [file] = await query(
@@ -274,7 +274,7 @@ export async function GET({ query, column, request }) {
         status: 200,
         headers: {
             'content-type': inline ? file.mime_type : 'application/octet-stream',
-            'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name)}`,
+            'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase())}`,
             'x-content-type-options': 'nosniff',
             etag: `"${file.version}"`
         },
@@ -285,7 +285,7 @@ export async function GET({ query, column, request }) {
 
 - **The statement selects exactly one row, with the `bytea` value as its first column.** It can only read (it is wrapped in a subquery), and it is executed once for each slice of a large value, so look the row up by its key and pass plain values as parameters — strings, numbers, booleans, `null`. Pass every parameter the statement names: a missing one is an error, as it is for `query()`. An upload handle is not accepted here.
 - **Status and headers are the handler's.** `content-type` defaults to `application/octet-stream`, not `application/json`. `Content-Length` is always the length of the bytes sent (the value, or the range on a `206`), whatever the handler set.
-- **A file someone uploaded is sent under the type the handler states.** An HTML or SVG file shown `inline` opens as a page, and on an App with its own origin that page is the App's, with the viewer's session. Show inline only types a browser displays without running the uploader's markup, as the example does, and send everything else as an `attachment` with `x-content-type-options: nosniff`. Write the name as `filename*=UTF-8''…`: a `"` or a non-Latin character in a plain `filename="…"` breaks the header.
+- **A file someone uploaded is sent under the type the handler states.** An HTML or SVG file shown `inline` opens as a page, and on an App with its own origin that page is the App's, with the viewer's session. Show inline only types a browser displays without running the uploader's markup, as the example does, and send everything else as an `attachment` with `x-content-type-options: nosniff`. Match the whole type, not its start: `video/x+xml` is XML, and of a list such as `image/png, text/html` a browser renders the last. Write the name as `filename*=UTF-8''…`: a `"` or a non-Latin character in a plain `filename="…"` breaks the header, and `encodeURIComponent` leaves `'`, `(`, `)` and `*`, which `filename*` does not allow, so the example encodes those too.
 - **No row, or a `NULL` value, answers `404`** with `{ "error": "Not found" }`. Check the row yourself first, as above, when the `404` should carry your own body.
 - **Several rows, a first column that isn't `bytea`, or a failing statement answers `500`; a workspace that can't be reached answers `503`.** The caller is told nothing more; the reason is in the App's Logs tab as `column(): …`, linked to the request, and the request list shows the status the caller got.
 - **Byte ranges.** A `GET` answered `200` honors a single `Range` with `206` and `Content-Range`, reading only the bytes asked for, so `<video>` and `<audio>` can seek. A range past the end answers `416`. Types the server may compress on the way out (`text/*`, JSON, SVG) are never read as a range of the stored bytes: the whole value is read, and the caller gets a range of it only when it goes out uncompressed.
