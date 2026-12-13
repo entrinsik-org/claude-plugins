@@ -34,8 +34,8 @@ Whatever the door, your handlers see the same thing:
 
 ```js
 request.user = {
-    id,        // stable account uuid — key your data on this. An Informer user has one only on a request
-               // from the app's own pages on an origin-mode server (see server-routes.md → request.user)
+    id,        // stable account uuid. An Informer user has one only on a request from the app's own pages on an
+               // origin-mode server, so key data on username ?? id (see server-routes.md → request.user)
     issuer,    // 'informer' | 'local' | 'oidc:<name>' | 'realm:<digest>' | 'app:<callerAppId>'
     subject,   // identity at the issuer (username / email / oidc sub / caller account id)
     email, name, claims
