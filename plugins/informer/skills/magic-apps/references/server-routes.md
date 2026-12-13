@@ -105,10 +105,10 @@ Handlers have the standard web globals on `globalThis`, as in a browser, and wit
 |--------|-------|
 | `URL`, `URLSearchParams` | WHATWG parsing, `URL.canParse()`, the property setters. The handler's `fetch` takes a `URL` and uses only its path and query, since it always calls this Informer server. A URL over 2,097,152 characters (percent-encoded) throws a `TypeError`. |
 | `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask` | Timers end with the run — see below. |
-| `TextEncoder`, `TextDecoder` | UTF-8 only (another label throws a `RangeError`); the decoder takes `fatal`, `ignoreBOM` and `stream`. |
-| `structuredClone` | Plain data, `Date`, `RegExp`, `Map`, `Set`, `ArrayBuffer`, typed arrays, errors, cycles. A function throws a `DataCloneError`. |
+| `TextEncoder`, `TextDecoder` | UTF-8 only (another label throws a `RangeError`); `new TextDecoder(label, { fatal, ignoreBOM })`, and `decode(bytes, { stream: true })` for input that arrives in pieces. |
+| `structuredClone` | Plain data, `Date`, `RegExp`, `Map`, `Set`, `ArrayBuffer`, typed arrays, errors, cycles. A function, a symbol, a `Promise`, a `WeakMap` / `WeakSet`, or one of these web globals' own objects (`URL`, `Headers`, `AbortSignal`, …) throws a `DataCloneError`. |
 | `AbortController`, `AbortSignal` | With `AbortSignal.abort()`, `.timeout()` and `.any()`. Pass `signal` to the handler's `fetch` to stop waiting for its answer (deployed only: under `npm run dev` the handler's `fetch` ignores it). |
-| `Headers` | As the `headers` of a returned response or of `respond()`; several `Set-Cookie` values all reach the browser. Latin-1 values only. The handler's `fetch` accepts one but, as with a plain object, does not send it. |
+| `Headers` | As the `headers` of a returned response or of `respond()`; several `Set-Cookie` values all reach the browser. Latin-1 values only. The handler's `fetch` accepts one but, deployed, sends no caller headers, from a `Headers` or a plain object (under `npm run dev` a plain object's headers are sent, so a header that works locally is dropped after deploy). |
 | `Event`, `EventTarget`, `DOMException` | For code that listens and dispatches. |
 | `crypto.randomUUID()`, `crypto.getRandomValues(typedArray)` | Synchronous, from the server's secure generator; `getRandomValues` fills at most 65,536 bytes per call. The global `crypto` is the handler argument's `crypto`. Under `npm run dev` the argument's `crypto` stays async and has no `getRandomValues` (plugin 2.16.0 included), so keep the `await` on `randomUUID()`. |
 
