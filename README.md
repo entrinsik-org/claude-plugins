@@ -20,10 +20,11 @@ have. An app records its floor as `requires: { informer: '>=…' }` in
 `informer.yaml`; servers from 2026.1.4 refuse a deploy below it and older ones
 ignore the key.
 
-Docs for a feature that has merged into an Informer release branch go straight
-to `main`, tagged with that release, even before it ships. Docs for a feature
-still on a product branch stay on a topic branch here and load with
-`claude --plugin-dir plugins/informer` until the product PR merges.
+Docs for a feature that has merged into an Informer release branch go to the
+plugin's open release branch (below), tagged with that Informer release, even
+before it ships. Docs for a feature still on a product branch stay on a topic
+branch here and load with `claude --plugin-dir plugins/informer` until the
+product PR merges.
 
 Third-party marketplaces do not auto-update:
 
@@ -36,23 +37,35 @@ Third-party marketplaces do not auto-update:
 
 1. The product PR names the reference it changes and the branch here that
    carries it.
-2. Branch from `main`, in a worktree:
-   `git worktree add ../claude-plugins-wt-<topic> -b docs/<topic> origin/main`.
+2. Branch from the open release branch, in a worktree:
+   `git worktree add ../claude-plugins-wt-<topic> -b docs/<topic> --no-track origin/release/<version>`.
 3. Write from the product PR's `packages/docs` diff, its route and sandbox
    specs, and the demo app if there is one. Update every hook the skill relies
    on: the reference and its Availability block, the `SKILL.md` index row, the
    Feature floors row, the overview section, the reference-files table, and
    the bag table in `server-routes.md` when a handler helper changes.
-4. Commit as `docs(magic-apps): <what> (I5-xxxxx)`, then
-   `chore(informer): 5.N.0` as the last commit, moving the version in both
-   plugin manifests and the stable marketplace entry. A new feature is a minor
-   bump; a correction is a patch.
+4. Commit as `docs(magic-apps): <what> (I5-xxxxx)`. Leave the version alone:
+   the release branch already carries the bump.
 5. Validate and try it: `claude plugin validate plugins/informer`, then
    `claude --plugin-dir plugins/informer` and ask for something the new section
    should answer, once more with a target version below the floor to see the
    fallback.
-6. PR against `main`, merged when the product PR merges into its release
-   branch.
+6. PR against the release branch, merged when the product PR merges into its
+   Informer release branch. To catch up, rebase onto the release branch.
+
+## Plugin releases
+
+Open PRs used to each end in a version bump of the same three lines, so every
+merge sent the others back for a rebase. One branch now carries the bump.
+
+- `release/<version>` (for example `release/5.18.0`) is cut from `main`. Its
+  first commit is `chore(informer): <version>`, moving the version in both
+  plugin manifests and the stable marketplace entry. It opens as the next
+  minor, or as a patch when it will hold only corrections.
+- Every PR merges into it. None of them touches a version line.
+- It reaches `main` through one PR, merged with a merge commit. That is when
+  customers get the update, since `main` is what the marketplace serves.
+- The next release branch is cut from `main` after that, with the next bump.
 
 ## Available Plugins
 
