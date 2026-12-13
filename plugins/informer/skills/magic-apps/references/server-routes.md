@@ -219,6 +219,9 @@ export async function GET({ query }) {
 
 **Binary response** — set `encoding: 'base64'` to send raw bytes (images, PDFs, file downloads). The body is decoded from base64 before being written to the HTTP response, and the `content-type` you set on `headers` is sent as-is:
 ```javascript
+// Types a browser shows without running anything the uploader wrote
+const INLINE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|audio\/|video\/)/;
+
 export async function GET({ query, request }) {
     const [row] = await query(
         `SELECT translate(encode(data, 'base64'), E'\\n', '') AS data, mime_type, name
@@ -226,11 +229,13 @@ export async function GET({ query, request }) {
         [request.params.id]
     );
     if (!row) return { status: 404, body: { error: 'Not found' } };
+    const inline = INLINE.test(row.mime_type);
     return {
         status: 200,
         headers: {
-            'content-type': row.mime_type,
-            'content-disposition': `inline; filename="${row.name}"`
+            'content-type': inline ? row.mime_type : 'application/octet-stream',
+            'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(row.name)}`,
+            'x-content-type-options': 'nosniff'
         },
         body: row.data,
         encoding: 'base64'
@@ -238,7 +243,7 @@ export async function GET({ query, request }) {
 }
 ```
 
-Postgres' `encode(col, 'base64')` does the heavy lifting in SQL, with one catch: it breaks its output into lines of 76 characters, and a base64 body with a line break in it is refused (`500`, for any value of 57 bytes or more). So always strip them with `translate(…, E'\n', '')`, written `E'\\n'` inside a JavaScript template literal as above. The whole file is held in the isolate on the way, so this suits bytes the handler makes itself and small stored files; on **2026.2.0+**, serve a stored file of any size with a [`column()` body](#serving-a-stored-file-202620) instead. For `inline` disposition the browser will render the file directly (images, PDFs); use `attachment` to force a download.
+Postgres' `encode(col, 'base64')` does the heavy lifting in SQL, with one catch: it breaks its output into lines of 76 characters, and a base64 body with a line break in it is refused (`500`, for any value of 57 bytes or more). So always strip them with `translate(…, E'\n', '')`, written `E'\\n'` inside a JavaScript template literal as above. The whole file is held in the isolate on the way, so this suits bytes the handler makes itself and small stored files; on **2026.2.0+**, serve a stored file of any size with a [`column()` body](#serving-a-stored-file-202620) instead. With `inline` the browser renders the file directly, so the example allows it only for types a browser shows without running the uploader's markup (images, PDFs, audio, video) and sends everything else as an `attachment`; [Serving a stored file](#serving-a-stored-file-202620) says why, and why the name is written as `filename*=UTF-8''…`.
 
 If your source is base64url instead of standard base64 (Gmail API attachments, JWT segments), normalize first: `await base64Encode(await base64UrlDecode(input))`. The runtime validates against the standard alphabet and rejects the `-` / `_` characters that base64url uses.
 
@@ -305,7 +310,7 @@ ALTER TABLE attachments ALTER COLUMN data SET STORAGE EXTERNAL;
 | made by the handler and small (a generated icon, a few KB of PDF) | `encoding: 'base64'` |
 | a large export the person saves once (CSV, JSONL) | a staged download — `streams.md` |
 
-**Below 2026.2.0** `column` is `undefined` in the handler bag, so calling it throws a `TypeError`. There is no `platform.capabilities` flag for it. Either declare `requires: { informer: '>=2026.2.0' }` in `informer.yaml`, or detect it and fall back to a base64 body for files small enough to pass through the isolate:
+**Below 2026.2.0** `column` is `undefined` in the handler bag, so calling it throws a `TypeError`. There is no `platform.capabilities` flag for it. Either declare `requires: { informer: '>=2026.2.0' }` in `informer.yaml` (2026.1.4+ refuses the deploy; 2026.1.0–2026.1.3 ignore the key, so the `typeof` check is the only gate there), or detect it and fall back to a base64 body for files small enough to pass through the isolate:
 
 ```javascript
 export async function GET({ query, column, request }) {
