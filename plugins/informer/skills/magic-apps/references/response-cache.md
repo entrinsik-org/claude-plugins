@@ -83,7 +83,7 @@ export async function GET({ context }) {
 Only a plain `200` is tagged. No `ETag`, never a `304`, when (the `X-Informer-Cache` reason in brackets):
 
 - the status is anything else (`status`; returning nothing is a `204`: not cached)
-- the handler returned a staged download (`download`)
+- the handler returned a staged download or a `column()` body (`download`)
 - the handler set its own `ETag` (`etag`) or any `Set-Cookie` (`cookie`)
 - it read an unversioned input (above) without a `ttl` (`unversioned`)
 

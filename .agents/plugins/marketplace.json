@@ -4,7 +4,7 @@
   "plugins": [
     {
       "name": "informer",
-      "description": "Skills for Informer development. Currently includes magic-apps (Informer App development with Vite).",
+      "description": "Skills for Informer development. Includes magic-apps (Informer App development with Vite) and marketplace-publishing (tag-driven release/publish workflow).",
       "source": {
         "source": "local",
         "path": "./plugins/informer"

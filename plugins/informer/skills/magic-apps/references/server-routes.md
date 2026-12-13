@@ -1,10 +1,10 @@
 # Server-Side Routes
 
-> **Load this reference when:** writing handler files under `server/`, working with the V8 sandbox helpers (`query`, `transaction`, `fetch` and its base64 envelope for binary responses, `respond`, `notify`, `email`, `log`, `crypto`, `jwt`, `accounts`, the base64/markdown/extractText globals), reading `request` (including `request.app` for the App's own addresses), configuring per-handler `timeout`, `roles` or `crossSite`, offering a route as an action in Informer's own menus on Datasets, Reports, Jobs and other items (`config.action`, `export const form`), wiring frontend calls to `/api/...`, or sending push notifications and helping users opt in (`notify()`, `notifications:` in `informer.yaml`, `window.__INFORMER__.notifications`, an app service worker's `importScripts('/_app/push-sw.js')`).
+> **Load this reference when:** writing handler files under `server/`, serving paths of unknown depth from one handler (a `[...param]` catch-all), working with the V8 sandbox helpers (`query`, `transaction`, `fetch` and its base64 envelope for binary responses, `respond`, `column` for serving a file stored in a `bytea` column ("serve the uploaded files", "the video won't seek", "the file is too big to return"), `notify`, `email`, `log`, `crypto`, `jwt`, `accounts`, the base64/markdown/extractText globals, the standard web globals such as `URL`, `URLSearchParams`, timers and `TextEncoder`), reading `request` (including `request.app` for the App's own addresses), configuring per-handler `timeout`, `roles` or `crossSite`, offering a route as an action in Informer's own menus on Datasets, Reports, Jobs and other items (`config.action`, `export const form`), wiring frontend calls to `/api/...`, or sending push notifications and helping users opt in (`notify()`, `notifications:` in `informer.yaml`, `window.__INFORMER__.notifications`, an app service worker's `importScripts('/_app/push-sw.js')`).
 >
 > **Not in this file:** public token-gated webhook endpoints — see `webhooks.md`. Agent tool handlers — see `agents.md` (they share the same sandbox, so this file is the authoritative sandbox reference). Live broadcast to open pages (`broadcast()`, `channels/` handlers, the page-side `channel()` API) — see `channels.md`. The typed dep proxy (`context.<slot>.<method>()`) — see SKILL.md "Accessing Your Dependencies". Commands people run from a terminal (`cli/`, `reply()`, `follow()`, `client`) — see `cli.md`. Caching `GET` responses with `config.cache` (`ETag` / `304`, `ttl`, `tables`, CDN `edge`) — see `response-cache.md`. Signing and checking tokens in depth (`jwt`, `keys:`, the JWKS), outside sign-ins (`accounts.*`), forms other sites post (`config.crossSite`), allowed sites — see `app-standards.md`.
 >
-> **Availability:** `server/` routes ship in every App release (2026.1.0+), so there is nothing to detect for the folder itself. Later additions carry their floor inline: bare `/api/{path}` routes and origin mode **2026.1.2+**, the `platform` descriptor **2026.1.4+** (absent below it, so read `platform?.version` / `platform?.capabilities`), and `notify()` reaching the installed app, `jwt`, `accounts`, `config.crossSite` and `config.action` **2026.2.0+**. Below a floor, follow that section's fallback.
+> **Availability:** `server/` routes ship in every App release (2026.1.0+), so there is nothing to detect for the folder itself. Later additions carry their floor inline: bare `/api/{path}` routes and origin mode **2026.1.2+**, the `platform` descriptor **2026.1.4+** (absent below it, so read `platform?.version` / `platform?.capabilities`), and `notify()` reaching the installed app, `notify()` recipients beyond a username string (a user object, an app account's id), `jwt`, `accounts`, `config.crossSite`, `config.action`, the standard web globals (`URL`, timers, `TextEncoder`, …), `column()` bodies and `[...param]` catch-all paths **2026.2.0+**. Below a floor, follow that section's fallback.
 
 Apps can include **server-side JavaScript handlers** that run on the Informer server in sandboxed V8 isolates. These handlers have direct access to the app's Postgres workspace and can make authenticated API calls — ideal for business logic, data transformations, webhooks, or anything that shouldn't run in the browser.
 
@@ -27,9 +27,39 @@ File paths under `server/` map to URL routes:
 | `server/orders/index.js` | `/orders` | `/api/orders` |
 | `server/orders/[id].js` | `/orders/:id` | `/api/orders/abc123` |
 | `server/orders/[id]/approve.js` | `/orders/:id/approve` | `/api/orders/abc123/approve` |
+| `server/files/[...path].js` (**2026.2.0+**) | `/files/:path+` | `/api/files/css/theme/site.css` |
 
 - `[param]` segments become dynamic route parameters (available as `request.params.param`)
 - `index.js` files map to the parent directory path
+- **2026.2.0+** a final `[...param]` segment is a catch-all: it takes the rest of the path — see [Catch-all routes](#catch-all-routes-202620)
+
+### Catch-all routes (**2026.2.0+**)
+
+A `[param]` stands for exactly one segment, so a handler that serves a tree of unknown depth — the files of an uploaded package, a docs tree, a proxy to nested paths — needs a catch-all. Name the **last** segment `[...param]`:
+
+```javascript
+// server/files/[pkg]/[...path].js → GET /api/files/7/css/theme/site.css
+export async function GET({ query, request }) {
+    const { pkg, path } = request.params;      // '7', 'css/theme/site.css'
+    const [file] = await query(
+        'SELECT content_type, body FROM package_files WHERE pkg = $1 AND path = $2',
+        [pkg, path]
+    );
+    if (!file) return { status: 404, body: { error: 'Not found' } };
+    return { status: 200, headers: { 'content-type': file.content_type }, body: file.body };
+}
+```
+
+- **Last segment only.** `[...path].js` or a `[...path]/index.js` folder. Anywhere else the deploy fails with a message naming the file. So do these: a catch-all named with anything but letters, digits and `_` (`[...file-path]`); a `[name+]` or `[name]+` segment, which would read as one; and, under `server/`, a `[path].js` beside a `[...path].js` in the same folder (give the two different names: `openapi.json` lists a route by its parameter names). `npm run dev` checks none of these, so they fail only at deploy.
+- **One or more segments.** `/api/files/7` does not reach the handler above — add `server/files/[pkg]/index.js` to answer it.
+- **The value is one string** — each segment URL-decoded, joined with `/`. Split it yourself if you want the parts.
+- **The most literal segments win.** When a catch-all and another route both match, the one that matches more of the path's segments by name answers. With `server/files/[pkg]/manifest.js` beside the handler above, `/api/files/7/manifest` goes to `manifest.js`. With a generic `server/[collection]/[id].js` beside `server/docs/[...path].js`, `/api/docs/readme.txt` goes to the catch-all, as every deeper path under `/api/docs` does. When both match as many, the route without a catch-all wins; between two catch-alls, the one with more segments before the catch-all.
+- **The value never holds a `.` or `..` segment, or a segment containing `/` or `\`.** That holds for one hidden under further encoding too (`%252E%252E`). A request that would produce one answers `403 Invalid path` before any route is matched, on `server/` routes and `webhooks/` alike, or matches no catch-all, so the value is safe to look up or to append to a path. It is still caller input: pass it to `query()` as a parameter, never into the SQL text.
+- **`webhooks/` takes catch-alls the same way; `channels/` does not** — a channel's `[param]` is always one segment of its name, and a catch-all there fails the deploy.
+- **Not an interface operation.** `config.implements` on a catch-all route gets a deploy warning and the operation is left unmapped, since an interface call refuses `/` in a parameter. In `openapi.json` the route reads `/files/{pkg}/{path}`, with a note on the parameter that it spans segments.
+- Bytes rather than text: return `encoding: 'base64'` as in [Return Values](#return-values).
+
+**Below 2026.2.0** a `[...path].js` file still deploys, but as an ordinary one-segment parameter named `...path`: `/api/files/7/site.css` matches with `request.params['...path']`, and a deeper path matches no route (`403 API endpoint not allowed for this app` at the bare `/api/...`, which reads like a missing `access:` entry; `404 Server route not found` at `/api/_server/...`). There is no `platform.capabilities` flag for it, so either declare `requires: { informer: '>=2026.2.0' }` in `informer.yaml`, or keep to fixed depths: one file per depth (`[p1].js`, `[p1]/[p2].js`, …), each a few lines that join their params and call one shared function imported from a project-local module (see [Imports](#imports)).
 
 ## Handler Structure
 
@@ -64,6 +94,7 @@ Each handler function receives a single context object with these properties:
 | `fetch` | `async (path, options?) => { status, body }` | Make an authenticated API call through Informer (subject to the app's whitelist, except that an action's handler may also read the items it was handed, **2026.2.0+**: [Actions on Informer's Items](#actions-on-informers-items-202620)). Any non-binary body that parses as JSON comes back parsed, whatever its content type (a `text/plain` `42` arrives as a number); other text comes back as a string. A binary response under 400 (any content type but JSON, `text/*` or an event stream: images including SVG, PDF, zip, wasm) comes back as a base64 envelope — see pitfall 5 under [Using `fetch()`](#using-fetch). Not in a channel actor, where it throws — `channel-actors.md`. |
 | `context` | `object` | Typed dep proxies keyed by slot name. Call deps as `context.<slotName>.<method>(args)`. Methods per `target`: `dataset` → `search(esQuery)` / `fields()`; `query` → `execute(params)`; `datasource` → `query({ language, payload, params?, inputs?, limit? })`, returning an array of rows — `language` follows the datasource (`'sql'`, `'u2'`, `'informer'`, `'web'`), and in SQL `$name` binds from `params` (declared `inputs` **2026.1.3+**, `params` alone **2026.1.4+**), so never interpolate request input into `payload` (rules: `informer-yaml.md` → "Datasource slot queries"); `integration` → `request(opts)`. Throws boom 422 with `errorCode: 'dependency_unbound'` if the installer hasn't bound the slot yet, or `'dependency_broken'` if the bound target was deleted. Prefer this over raw `fetch()` — slots survive bundle export/import and resource renames; raw paths don't. Empty in a channel actor. |
 | `respond` | `async (response) => void` | Send an early HTTP response while the handler continues running in the background. Accepts the same shape as a synchronous return — a response object (`{ status, headers?, body?, encoding? }`) or any plain value (wrapped as 200 JSON). See [Using `respond()`](#using-respond). **2026.1.4+** throws once `app.routes.maxBackgroundPerApp` (10) of the App's handlers are still running after `respond()` on this server. |
+| `column` | `(sql, params?) => body` | Name one stored `bytea` value as a response's `body`. The server reads it from the workspace and sends it, with byte ranges, and the bytes never enter the isolate. See [Serving a stored file](#serving-a-stored-file-202620). **2026.2.0+**, in `server/` and `webhooks/` handlers of an App with a workspace; `undefined` below that release and in a Magic Report. |
 | `load` | `async (spec) => { id, status }` | Start a warehouse load into the App's own tables from a dependency slot. It runs as a task in the ledger, outside the isolate; return the descriptor so the page can watch `/api/tasks/{id}/events`. Throws before any task exists on an unbound or broken source slot (422 `dependency_unbound` / `dependency_broken`), a load already touching those tables (409 `load_already_running`) or a spent compute budget (402 `compute_budget_exhausted`). Not in a channel actor. See `warehouse-etl.md`. **2026.2.0+** |
 | `schedule` | `async (route, { delay?, payload?, key? }) => { scheduled, pending?, fireAt }` | Kick one of the App's own routes (`/_server/…`) as the App owner after `delay` ms (clamped to 0–60s). Calls for the same `key` coalesce while one is pending (`scheduled: false, pending: true`) and keep the earlier fire time. In-process, so lost on restart: pair it with an `automations:` cron. Not in a channel actor. See `warehouse-etl.md` §7. **2026.2.0+** |
 | `emit` | `async (event, payload) => void` | Emit an app event to trigger agents. Creates an `AppEvent` record and notifies the event dispatcher. |
@@ -71,9 +102,9 @@ Each handler function receives a single context object with these properties:
 | `uploads` | `object` | Resolve a file the page staged with `__INFORMER__.upload()` — `uploads.get(id)` returns a handle (`copyInto(table)`, `text()`, `json()`, `extractText()`, `discard()`; the handle itself binds as a `bytea` query parameter). Bytes never enter the isolate. A handle also goes out as the `data` or a `form` field of `context.<slot>.request()` — the host streams it to the integration. See `streams.md`. **2026.1.4+** |
 | `downloads` | `object` | Stage bytes for the browser — `downloads.create({ filename })` returns a handle (`fromQuery(sql)`, `writeRows(rows)`, `write(chunk)`, `end()`, `url`); return it or `respond()` with it to stream it as the response. `context.<slot>.request({ …, into: dl })` fills and seals it from an integration's response (`into: 'upload'` stages a fresh upload instead). See `streams.md`. **2026.1.4+** |
 | `embed` | `async (useCase, text) => { embedding, revision }` | Query-time vector from the platform embedding model, scoped to a declared `embeddings/` use case (unknown names throw). Returns an object, not a bare array: `revision` is the stamp the pump writes beside every stored vector, and a search must filter on it as well as ordering by distance, or a repointed model silently returns near-random neighbours. Bounded — 100k characters per call, 100 calls per invocation, refused on an exhausted compute budget. Always a function where the server has it and throws when the app type lacks the capability, so feature-detect on `platform?.capabilities?.embeddings`. See `embeddings.md`. **2026.1.4+** |
-| `notify` | `async (username, message) => { id, subscribed }` | Enqueue a push notification. On an origin-mode server it goes to the recipient's installed copy of this App (a PWA with notifications turned on); otherwise to their Informer GO phones. `subscribed: false` means they have nowhere to receive it. See [Using `notify()`](#using-notify). **2026.2.0+** for the installed-App delivery and `subscribed` |
+| `notify` | `async (to, message) => { id, subscribed }` | Enqueue a push notification. `to` says who — `request.user`, a saved `request.user.id`, or a username — and the server works out whether that is an Informer user or one of the App's accounts. On an origin-mode server it goes to the recipient's installed copy of this App (a PWA with notifications turned on); otherwise to their Informer GO phones. `subscribed: false` means they have nowhere to receive it. See [Using `notify()`](#using-notify). **2026.2.0+** for the installed-App delivery, `subscribed`, and every recipient but a username string |
 | `email` | `async (to, message) => { id }` | Enqueue an email for delivery via the tenant's mail transport. See [Using `email()`](#using-email). |
-| `crypto` | `object` | Cryptographic helpers (all async): `hmac`, `hash`, `randomUUID`, `randomBytes`, `timingSafeEqual`, `verifyHmac`, `encrypt`/`decrypt` (AES-256-GCM), `verify`. See [Using `crypto`](#using-crypto). |
+| `crypto` | `object` | Cryptographic helpers (async): `hmac`, `hash`, `randomUUID`, `randomBytes`, `timingSafeEqual`, `verifyHmac`, `encrypt`/`decrypt` (AES-256-GCM), `verify`. **2026.2.0+**: `randomUUID` is synchronous, `getRandomValues` joins it, and the same object is the global `crypto`. See [Using `crypto`](#using-crypto). |
 | `jwt` | `object` | Signed tokens (all async): `sign(keyName, claims, options?)` with one of the App's own `keys:` — the private half never enters the isolate — and `verify(token, { keys, issuer?, audience?, … })` / `decode(token)` for tokens others sign (asymmetric algorithms only, no network: hand it the signer's key set). Failures throw with a stable `err.code` (`jwt_expired`, `jwt_bad_signature`, …). Also in webhooks, agent tools, channel handlers and channel actors. See `app-standards.md`. **2026.2.0+** (absent below it) |
 | `accounts` | `object` | An outside sign-in's state (all async): `beginSignIn({ data? })` → `{ state, nonce }`, `finishSignIn(state)` → `{ nonce, data }` once, to the browser that began it, else `null`. Signs nobody in. Only while answering a browser's request on the App's own origin, before the handler responds; otherwise throws `accounts_no_browser`. Server routes and webhooks only (a webhook always throws `accounts_no_browser`). See `app-standards.md`. **2026.2.0+**, origin mode |
 | `log` | `function` | Structured logging. `log(message, data?)` or `log.info()`/`log.warn()`/`log.error()`/`log.debug()`. Writes to `app_log`. See [Using `log()`](#using-log). |
@@ -97,6 +128,25 @@ The following are callable **by name** inside the V8 isolate. `markdown` and `ex
 | `base64UrlEncode` | `async (string) => string` | Encode UTF-8 string to base64url. |
 | `atob` / `btoa` | `(string) => string` | Standard Web APIs. Use `base64*` variants above for non-ASCII. |
 
+**Web standard globals (2026.2.0+):**
+
+Handlers have the standard web globals on `globalThis`, as in a browser, and within the limits below they answer what Node answers. The same set is there in webhooks, agent tools, `mcp/` tools, channel handlers and actors, and at the top level of a handler's file. Below 2026.2.0 none of the globals exists and each throws a `ReferenceError` (inside a `try` it fails silently); the handler's `crypto` is there, but its `randomUUID()` returns a Promise and it has no `getRandomValues`: take addresses apart with a regex or string methods, build query strings with `encodeURIComponent`, and use `config.actor.tick` or a scheduled automation for anything on a clock. No capability flag marks them; gate on the target version (`requires: { informer: '>=2026.2.0' }`).
+
+| Global | Notes |
+|--------|-------|
+| `URL`, `URLSearchParams` | WHATWG parsing, `URL.canParse()`, the property setters. The handler's `fetch` takes a `URL` and uses only its path and query, since it always calls this Informer server. A URL over 2,097,152 characters (percent-encoded) throws a `TypeError`. |
+| `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask` | Timers end with the run — see below. |
+| `TextEncoder`, `TextDecoder` | UTF-8 only (another label throws a `RangeError`; under `npm run dev` Node's decoder also takes labels such as `utf-16le` or `latin1`, so one that works locally throws once deployed); `new TextDecoder(label, { fatal, ignoreBOM })`, and `decode(bytes, { stream: true })` for input that arrives in pieces. |
+| `structuredClone` | Plain data, `Date`, `RegExp`, `Map`, `Set`, `ArrayBuffer`, typed arrays, errors (a `DOMException` too; deployed, an error keeps its `message` and `stack` but not its `cause`, which Node's own `structuredClone` keeps under `npm run dev`), cycles. A function, a symbol, a `Promise`, a `WeakMap` / `WeakSet`, or another of these web globals' own objects (`URL`, `Headers`, `AbortSignal`, …) throws a `DataCloneError` (under `npm run dev` Node's own `structuredClone` copies an `AbortSignal`, `Event` or `TextEncoder` to `{}`, so a clone that works locally can throw once deployed). |
+| `AbortController`, `AbortSignal` | With `AbortSignal.abort()`, `.timeout()` and `.any()`. Pass `signal` to the handler's `fetch` to stop waiting for its answer (deployed only: under `npm run dev` the handler's `fetch` ignores it). |
+| `Headers` | As the `headers` of a returned response or of `respond()`; several `Set-Cookie` values all reach the browser. Latin-1 values only. The handler's `fetch` accepts one but, deployed, sends no caller headers, from a `Headers` or a plain object (under `npm run dev` a plain object's headers are sent, so a header that works locally is dropped after deploy). |
+| `Event`, `EventTarget`, `DOMException` | For code that listens and dispatches. |
+| `crypto.randomUUID()`, `crypto.getRandomValues(typedArray)` | Synchronous, from the server's secure generator; `getRandomValues` fills at most 65,536 bytes per call. The global `crypto` is the handler argument's `crypto`. Under `npm run dev` the argument's `crypto` stays async and has no `getRandomValues` (plugin 2.16.0 included), so keep the `await` on `randomUUID()`. |
+
+Not there: Node's globals (`Buffer`, `process`, `global`, `setImmediate`), `Blob`, `File`, `FormData`, `Request`, `Response`, the stream classes, `performance`, `navigator`, `URLPattern`, `crypto.subtle`, `WebSocket`, `MessageChannel`. `npm run dev` runs handlers in Node, where all of these exist; plugin **2.16.0+** warns, naming the file, when a handler uses one.
+
+**Timers end with the run.** When the handler returns, throws or hits `config.timeout`, every pending timeout and interval is cleared, so a callback never runs after the handler settles. A pending timer does not keep the handler alive: to wait, `await new Promise(r => setTimeout(r, 500))`. After `respond()` the handler is still running, so its timers still fire until it returns. A timer set at a file's top level waits for the handler to start. An error thrown in a timer, `queueMicrotask` or event listener callback goes to the App's log (the first 10 per run) and does not fail the request. In a channel actor timers run during a call (`send()`, a join, a `tick()`) and end with it; `config.actor.tick` is still the steady clock. Under `npm run dev` a timer left pending still fires after the handler returns, so code that relies on that works locally and not once deployed.
+
 **`request` object:**
 
 | Property | Type | Description |
@@ -117,10 +167,17 @@ The following are callable **by name** inside the V8 isolate. `markdown` and `ex
 
 | Property | Type | Description |
 |----------|------|-------------|
-| `request.user.username` | `string` | Login username |
-| `request.user.displayName` | `string` | User's display name |
+| `request.user.username` | `string` | Login username. **Informer users only** |
+| `request.user.displayName` | `string` | User's display name. **Informer users only** |
 | `request.user.email` | `string\|null` | Email address |
-| `request.user.timezone` | `string\|null` | Timezone (e.g. `America/New_York`) |
+| `request.user.timezone` | `string\|null` | Timezone (e.g. `America/New_York`). **Informer users only** |
+| `request.user.id` | `string` | **2026.2.0+, origin mode.** The person's account id in this app (a uuid). Always set for one of the app's own accounts; for an Informer user only on a request from the app's own pages |
+| `request.user.issuer` | `string` | **2026.2.0+, origin mode.** Where the person signed in: `informer`, `local`, `oidc:<name>`, `realm:<digest>`, or `app:<callerAppId>` for a person another App vouched for (`accounts.accept`). Set whenever `id` is |
+| `request.user.subject` | `string` | **2026.2.0+, origin mode.** The issuer's own id for the person (an Informer user's username). Set whenever `id` is |
+| `request.user.name` | `string\|null` | **2026.2.0+, origin mode.** Display name. Set whenever `id` is |
+| `request.user.claims` | `object` | **2026.2.0+, origin mode.** What the issuer said about the person; `{}` for an Informer user. Set whenever `id` is |
+
+One of the app's own accounts (`accounts:`) has no `username`, `displayName` or `timezone`, and an Informer user has `id` and `name` only on a request from the app's own pages on an origin-mode server. So code that serves both kinds of person reads `name ?? displayName` and `email`, and names the person to `notify()` with `id ?? username`. A key you store and look up again from another place (a `channels/` handler, `npm run dev`, another App's call) is `username ?? id`, since the same Informer user's `id` is there on one request and missing on the next — see `accounts-and-login.md` for the unified shape.
 
 ## Sanitized Request Inputs
 
@@ -162,7 +219,7 @@ export async function POST({ query, request }) {
 }
 ```
 
-> **How a return value becomes a response — and relaying dependency data.** The runtime reads your return as a full response descriptor (`{ status, headers?, body?, encoding? }`) **only when `typeof result.status === 'number'`**; any other value — including an object whose `status` is a string — is wrapped as a `200` JSON response with itself as the body. Two things follow when a handler relays data from a dependency. First, `context.<slot>.request(...)` already returns the **parsed upstream body** — a JSON response is the object or array itself, not a `{ status, body }` wrapper (a non-2xx throws; a binary 2xx returns a base64 envelope) — so return it directly; there is no envelope to peel off with `res.body` / `res.data`. Second, if a relayed record owns a **numeric** `status` field of its own, wrap it so it is sent as data rather than read as a descriptor: `return { status: 200, body: record }`.
+> **How a return value becomes a response — and relaying dependency data.** The runtime reads your return as a full response descriptor (`{ status, headers?, body?, encoding? }`) **only when `typeof result.status === 'number'`**; any other value — including an object whose `status` is a string — is wrapped as a `200` JSON response with itself as the body. (Two exceptions: a staged download handle returned as it is (`return dl`), and, **2026.2.0+**, a bare `return column(sql, params)`, which is a `200` of the stored bytes.) Two things follow when a handler relays data from a dependency. First, `context.<slot>.request(...)` already returns the **parsed upstream body** — a JSON response is the object or array itself, not a `{ status, body }` wrapper (a non-2xx throws; a binary 2xx returns a base64 envelope) — so return it directly; there is no envelope to peel off with `res.body` / `res.data`. Second, if a relayed record owns a **numeric** `status` field of its own, wrap it so it is sent as data rather than read as a descriptor: `return { status: 200, body: record }`.
 
 **No return value** — returns 204 No Content:
 ```javascript
@@ -199,18 +256,23 @@ export async function GET({ query }) {
 
 **Binary response** — set `encoding: 'base64'` to send raw bytes (images, PDFs, file downloads). The body is decoded from base64 before being written to the HTTP response, and the `content-type` you set on `headers` is sent as-is:
 ```javascript
+// Types a browser shows without running anything the uploader wrote
+const INLINE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|(audio|video)\/[\w.-]+)(\s*;[^,]*)?$/i;
+
 export async function GET({ query, request }) {
     const [row] = await query(
-        `SELECT encode(data, 'base64') AS data, mime_type, name
+        `SELECT translate(encode(data, 'base64'), E'\\n', '') AS data, mime_type, name
          FROM attachments WHERE id = $1`,
         [request.params.id]
     );
     if (!row) return { status: 404, body: { error: 'Not found' } };
+    const inline = INLINE.test(row.mime_type);
     return {
         status: 200,
         headers: {
-            'content-type': row.mime_type,
-            'content-disposition': `inline; filename="${row.name}"`
+            'content-type': inline ? row.mime_type : 'application/octet-stream',
+            'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(row.name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase())}`,
+            'x-content-type-options': 'nosniff'
         },
         body: row.data,
         encoding: 'base64'
@@ -218,7 +280,7 @@ export async function GET({ query, request }) {
 }
 ```
 
-This is the recommended pattern for serving file attachments stored as `bytea` in the workspace — Postgres' `encode(col, 'base64')` does the heavy lifting in SQL, so the handler just passes the string through. For `inline` disposition the browser will render the file directly (images, PDFs); use `attachment` to force a download.
+Postgres' `encode(col, 'base64')` does the heavy lifting in SQL, with one catch: it breaks its output into lines of 76 characters, and a base64 body with a line break in it is refused (`500`, for any value of 57 bytes or more). So always strip them with `translate(…, E'\n', '')`, written `E'\\n'` inside a JavaScript template literal as above. The whole file is held in the isolate on the way, so this suits bytes the handler makes itself and small stored files; on **2026.2.0+**, serve a stored file of any size with a [`column()` body](#serving-a-stored-file-202620) instead. With `inline` the browser renders the file directly, so the example allows it only for types a browser shows without running the uploader's markup (images, PDFs, audio, video) and sends everything else as an `attachment`; [Serving a stored file](#serving-a-stored-file-202620) says why, and why the name is written as `filename*=UTF-8''…`.
 
 If your source is base64url instead of standard base64 (Gmail API attachments, JWT segments), normalize first: `await base64Encode(await base64UrlDecode(input))`. The runtime validates against the standard alphabet and rejects the `-` / `_` characters that base64url uses.
 
@@ -226,8 +288,78 @@ If your source is base64url instead of standard base64 (Gmail API attachments, J
 |----------------|------|-------|
 | `status` | `number` | HTTP status code |
 | `headers` | `object` | Response headers. `content-type` is forwarded verbatim; defaults to `application/json` if unset |
-| `body` | `any` | Object/array → JSON-stringified. String → sent as-is. With `encoding: 'base64'` → decoded to bytes |
+| `body` | `any` | Object/array → JSON-stringified. String → sent as-is. With `encoding: 'base64'` → decoded to bytes. A `column()` → the stored bytes (**2026.2.0+**) |
 | `encoding` | `'base64'` | Optional. When set, `body` must be a base64-encoded string and is written as raw bytes |
+
+### Serving a stored file (**2026.2.0+**)
+
+A file kept in a `bytea` column — an image, a PDF, a video, one file of an uploaded package — is served by returning `column(sql, params)` as the `body`. The handler decides who may see the file and sets the headers. The server then reads the value from the workspace in slices and sends it, so the bytes never enter the isolate and the file's size isn't bounded by the isolate's memory:
+
+```javascript
+// server/attachments/[id].js
+// Types a browser shows without running anything the uploader wrote
+const INLINE = /^(image\/(png|jpeg|gif|webp|avif)|application\/pdf|(audio|video)\/[\w.-]+)(\s*;[^,]*)?$/i;
+
+export async function GET({ query, column, request }) {
+    const [file] = await query(
+        'SELECT mime_type, name, version FROM attachments WHERE id = $1',
+        [request.params.id]
+    );
+    if (!file) return { status: 404, body: { error: 'Not found' } };
+    const inline = INLINE.test(file.mime_type);
+    return {
+        status: 200,
+        headers: {
+            'content-type': inline ? file.mime_type : 'application/octet-stream',
+            'content-disposition': `${inline ? 'inline' : 'attachment'}; filename*=UTF-8''${encodeURIComponent(file.name).replace(/['()*]/g, c => '%' + c.charCodeAt(0).toString(16).toUpperCase())}`,
+            'x-content-type-options': 'nosniff',
+            etag: `"${file.version}"`
+        },
+        body: column('SELECT data FROM attachments WHERE id = $1', [request.params.id])
+    };
+}
+```
+
+- **The statement selects exactly one row, with the `bytea` value as its first column.** It can only read (it is wrapped in a subquery), and it is executed once for each slice of a large value, so look the row up by its key and pass plain values as parameters — strings, numbers, booleans, `null`. Pass every parameter the statement names: a missing one is an error, as it is for `query()`. An upload handle is not accepted here.
+- **Status and headers are the handler's.** `content-type` defaults to `application/octet-stream`, not `application/json`. `Content-Length` is always the length of the bytes sent (the value, or the range on a `206`), whatever the handler set.
+- **A file someone uploaded is sent under the type the handler states.** An HTML or SVG file shown `inline` opens as a page, and on an App with its own origin that page is the App's, with the viewer's session. Show inline only types a browser displays without running the uploader's markup, as the example does, and send everything else as an `attachment` with `x-content-type-options: nosniff`. Match the whole type, not its start: `video/x+xml` is XML, and of a list such as `image/png, text/html` a browser renders the last. Write the name as `filename*=UTF-8''…`: a `"` or a non-Latin character in a plain `filename="…"` breaks the header, and `encodeURIComponent` leaves `'`, `(`, `)` and `*`, which `filename*` does not allow, so the example encodes those too.
+- **No row, or a `NULL` value, answers `404`** with `{ "error": "Not found" }`. Check the row yourself first, as above, when the `404` should carry your own body.
+- **Several rows, a first column that isn't `bytea`, or a failing statement answers `500`; a workspace that can't be reached answers `503`.** The caller is told nothing more; the reason is in the App's Logs tab as `column(): …`, linked to the request, and the request list shows the status the caller got.
+- **Byte ranges.** A `GET` answered `200` honors a single `Range` with `206` and `Content-Range`, reading only the bytes asked for, so `<video>` and `<audio>` can seek. A range past the end answers `416`. Types the server may compress on the way out (`text/*`, JSON, SVG) are never read as a range of the stored bytes: the whole value is read, and the caller gets a range of it only when it goes out uncompressed.
+- **Set an `etag`.** A matching `If-None-Match` on a `GET` or `HEAD` then answers `304` and nothing is read, and a download can resume: a browser resumes with `If-Range`, which is checked against the handler's `etag`, and without one the whole value is sent again.
+- **`respond()` takes a column body too**, and `return column(sql, params)` on its own is a `200` of `application/octet-stream`.
+- **It is the whole body.** A `column()` anywhere else — inside an object or a list at any depth, or as a `body` with no numeric `status` beside it — fails the handler, so a statement never goes out as JSON. Only a value `column()` itself returned counts: data of the same shape (a request body handed back, a stored row) is plain JSON.
+- **No `encoding` beside it.** `encoding: 'base64'` with a column body fails the handler.
+- **`webhooks/` handlers get `column()` as well.** A Magic Report has no workspace, so `column` is `undefined` there, and the `typeof` check below covers it.
+- **On a `config.cache` route** a column body is never tagged or stored (`X-Informer-Cache: bypass; reason=download`), and the handler is called for every request. Set your own `cache-control` for the browser.
+
+**Store large media uncompressed.** Postgres compresses a `bytea` column by default, and reaching a slice in the middle of a compressed value means decompressing it from the start. For video and other files that are already compressed, put this in the migration that creates the table, before any file is loaded (it applies to values written afterward):
+
+```sql
+ALTER TABLE attachments ALTER COLUMN data SET STORAGE EXTERNAL;
+```
+
+**Which way to send bytes:**
+
+| The bytes are… | Return |
+|---|---|
+| a file in a `bytea` column, any size, loaded by a page (`<img>`, `<video>`, a link, an `<iframe>`) | a `column()` body |
+| made by the handler and small (a generated icon, a few KB of PDF) | `encoding: 'base64'` |
+| a large export the person saves once (CSV, JSONL) | a staged download — `streams.md` |
+
+**Below 2026.2.0** `column` is `undefined` in the handler bag, so calling it throws a `TypeError`. There is no `platform.capabilities` flag for it. Either declare `requires: { informer: '>=2026.2.0' }` in `informer.yaml` (2026.1.4+ refuses the deploy; 2026.1.0–2026.1.3 ignore the key, so the `typeof` check is the only gate there), or detect it and fall back to a base64 body for files small enough to pass through the isolate:
+
+```javascript
+export async function GET({ query, column, request }) {
+    if (typeof column === 'function') {
+        return { status: 200, headers: { 'content-type': 'image/png' }, body: column('SELECT data FROM logos WHERE id = $1', [request.params.id]) };
+    }
+    // translate(): encode() wraps base64 at 76 characters, which the strict check on the body rejects
+    const [row] = await query(`SELECT translate(encode(data, 'base64'), E'\\n', '') AS data FROM logos WHERE id = $1`, [request.params.id]);
+    if (!row) return { status: 404, body: { error: 'Not found' } };
+    return { status: 200, headers: { 'content-type': 'image/png' }, body: row.data, encoding: 'base64' };
+}
+```
 
 ## Using `query()`
 
@@ -338,10 +470,10 @@ body: JSON.stringify({ query: { match_all: {} } })
 body: { query: { match_all: {} } }
 ```
 
-**3. Don't `new URL(request.url)`.** `request.url` is undefined in the sandbox (the request carries `method`, `path`, `headers`, `body`, `params`, `query`, `roles`, `apiKey`, `user` and `app`; webhooks add `rawBody`), and the isolate has no `URL` class either, so `new URL(...)` throws a `ReferenceError` on any input. The fields you'd extract are already parsed:
+**3. Don't `new URL(request.url)`.** `request.url` is undefined in the sandbox (the request carries `method`, `path`, `headers`, `body`, `params`, `query`, `roles`, `apiKey`, `user` and `app`; webhooks add `rawBody`), so `new URL(request.url)` throws: a `TypeError` on 2026.2.0+, where `URL` exists, and a `ReferenceError` below it, where the isolate has no `URL` at all. The fields you'd extract are already parsed:
 
 ```javascript
-// WRONG — request.url is undefined, and URL is not defined in the isolate
+// WRONG — request.url is undefined (and below 2026.2.0 so is URL)
 const url = new URL(request.url);
 const status = url.searchParams.get('status');
 
@@ -350,7 +482,7 @@ const status = request.query.status;
 const orderId = request.params.id;
 ```
 
-For the App's own address, read `request.app.origin` (`null` in path mode) or `request.app.apiUrl` (both **2026.1.4+**) — not `request.app.baseUrl`, which is on the Informer origin even in origin mode. To split another absolute URL you hold (a HAL `_links.self.href`), use a pattern: `/^(https?:\/\/[^/?#]+)/i.exec(url)?.[1]` gives the origin. A `try { new URL(...) } catch` fallback hides the `ReferenceError` and silently takes the fallback every time.
+For the App's own address, read `request.app.origin` (`null` in path mode) or `request.app.apiUrl` (both **2026.1.4+**) — not `request.app.baseUrl`, which is on the Informer origin even in origin mode. To split another absolute URL you hold (a HAL `_links.self.href`), use `new URL(href).origin` on **2026.2.0+**; below it use a pattern, `/^(https?:\/\/[^/?#]+)/i.exec(url)?.[1]`, because a `try { new URL(...) } catch` fallback there hides the `ReferenceError` and silently takes the fallback every time.
 
 **4. Plain-text upstream responses break the dev `apiFetch` body parser.** In dev mode, the Vite plugin's `apiFetch` reads the upstream body with `resp.json()` first and only falls back to `resp.text()` on failure — but `resp.json()` already consumes the stream, so the fallback throws "Body already read" and the call appears to fail silently. If you're proxying through an upstream that returns `text/plain`, parse it in the handler and return JSON, rather than passing the raw body through.
 
@@ -394,7 +526,7 @@ export async function POST({ query, fetch, respond, request }) {
 **Key behavior:**
 
 - Only the **first** `respond()` call takes effect — subsequent calls are ignored
-- `respond()` accepts the same shapes as a synchronous return: a plain value (wrapped as 200 JSON), a response object (`{ status, body, headers? }`), or a binary response (`{ status, headers, body, encoding: 'base64' }`) — see [Return Values](#return-values) for the full shape table
+- `respond()` accepts the same shapes as a synchronous return: a plain value (wrapped as 200 JSON), a response object (`{ status, body, headers? }`), a binary response (`{ status, headers, body, encoding: 'base64' }`), or a stored file (`{ status, headers, body: column(sql, params) }`, **2026.2.0+**) — see [Return Values](#return-values) for the full shape table
 - The isolate, database connection, and timeout all remain active until the handler fully returns (or times out). The timeout counts from the request, not from the reply
 - If background work throws an error after `respond()`, it does **not** affect the already-sent response. **2026.1.4+** the throw, or a timeout kill while still working after `respond()`, is written to the App's Logs tab (`Failed after respond(): …` / `Stopped at the N ms timeout while still working after respond()`) and to the invocation row's `error`; before that it reached only the server log
 - **2026.1.4+** The work after `respond()` is billed: when it ends, the remainder is metered as app compute and the invocation row's `durationMs` is corrected to the whole run. Before that only the time up to the reply was recorded
@@ -578,6 +710,28 @@ An action names no other App and no URL directly: `{ link, params }` reaches whi
 
 Enqueue a push notification. Returns immediately; delivery happens asynchronously. The notification carries this app's name, and tapping it opens this app, optionally deep-linking via `path`. Only users who can open the app receive it (**2026.2.0+**; older servers deliver to anyone named).
 
+### Who to notify (**2026.2.0+**; below it, a username string only)
+
+Say who, and `notify()` works out what kind of person that is. Never branch on whether the recipient is an Informer user or one of the app's own accounts (`accounts:` — see `accounts-and-login.md`):
+
+```javascript
+await notify(request.user, { title: 'Export ready' });        // whoever made this request
+await notify(order.placed_by, { title: 'Order shipped' });    // request.user.id ?? request.user.username, saved earlier
+await notify('jane', { title: 'Order needs approval' });      // an Informer user by username
+```
+
+| Recipient | Reaches |
+|-----------|---------|
+| `request.user` — or `run.user` in an agent tool | That person |
+| An id string — the `request.user.id` your code saw | The account of this app with that id. An Informer user's id reaches them as their username does |
+| `account:<id>` — the recipient the Outbox and the messages API show for a message to an account | The same account as its bare id |
+| A username string | That Informer user, whether or not they have ever opened the app |
+| `{ account: id }` | The account with that id and no one else. An id that is no account of this app goes `dead`, where a bare string would be tried as a username. Throws when `id` is not a uuid |
+
+To notify someone later, store `request.user.id ?? request.user.username` and pass it back as it is. If the same value is also a key your code looks up from elsewhere, store `request.user.username ?? request.user.id` instead: `notify()` takes it just as well, and it does not change between requests. An app account always has an `id`; an Informer user has one only on a request from the app's own pages on an origin-mode server, and none under `npm run dev`, in `channels/` handlers, on a path-mode server, or when an App API key, an outside application's sign-in or another App's `request()` calls the route. A string that is the id of one of this app's accounts is that account; any other string is a username, so either value reaches the right person.
+
+**Below 2026.2.0** `notify()` takes a username string and nothing else (bulk items take `username`): pass `request.user.username`. App accounts are 2026.2.0 themselves, so below it there is none to reach.
+
 Where it arrives depends on the server — read `platform.originMode` in the handler bag (`window.__INFORMER__.platform.originMode` on the page):
 
 - **Origin mode, 2026.2.0+:** the recipient's **installed** copy of this app — added to the Home Screen, or installed from the browser — with notifications turned on. Installing the app is how a user opts in, and the notification shows the app's own icon and name. A user who has not installed it and turned notifications on receives nothing, so check `subscribed` and fall back to `email()`.
@@ -608,22 +762,24 @@ const { ids, queued, unsubscribed } = await notify([
     { username: 'jane', title: 'Report Ready', body: 'Your Q1 report is ready' },
     { username: 'bob', title: 'Report Ready', body: 'Your Q1 report is ready' },
 ]);
-// unsubscribed: usernames with nowhere to receive it (2026.2.0+; absent below)
+// unsubscribed: recipients with nowhere to receive it (2026.2.0+; absent below)
 ```
+
+**2026.2.0+:** an item takes `to` in place of `username` — any recipient from the table above (`{ to: order.placed_by, title: … }`, `{ to: request.user, title: … }`). `username` still works and is read the same way, and `account` is the explicit form. An item with no recipient rejects the whole call, before anything is queued. `unsubscribed` names each recipient as the app gave it: the string, or a user object's username (its id when it has no username).
 
 **Parameters (single):**
 
 | Parameter | Type | Description |
 |-----------|------|-------------|
-| `username` | string | Informer username to notify |
+| `to` | string \| object | Who to notify — see "Who to notify" above. Below 2026.2.0, an Informer username string |
 | `message.title` | string | **Required.** Notification title |
 | `message.body` | string | Notification body text |
 | `message.path` | string | Deep link within the app (e.g. `/orders/123`). Resolves against this app's view URL on tap. |
 | `message.data` | object | Custom data (values coerced to strings). Keep it small: an installed app's notification must fit in about 4 KB. The keys `appId`, `appName` and `appPath` are the platform's — values the app sets for them are replaced or dropped, so deep-link with `path`, not `data.appPath`. |
 
-**Bulk:** Array of `{ username, title, body, path?, data? }` objects.
+**Bulk:** Array of `{ to, title, body, path?, data? }` objects (`username` or `account` in place of `to`).
 
-Messages are retried up to 3 times on failure, then moved to `dead` status. **2026.2.0+:** some failures go `dead` at once, since retrying cannot fix them — the recipient is not a user, their account is disabled, they cannot open the app, they have no device to receive it (`subscribed: false`), every device it was sent to is gone, the notification was refused as too large, or the License Manager could not say whether it was delivered (`504 lm_indeterminate`; a notification is sent at most once). A License Manager older than 3.3.5 answers every Informer GO send failure that way, so against it nothing is retried. Message history is viewable via `GET /api/apps/{id}/messages`.
+Messages are retried up to 3 times on failure, then moved to `dead` status. **2026.2.0+:** some failures go `dead` at once, since retrying cannot fix them — the recipient is not a user or not an account of this app, their account is disabled, they cannot open the app, an app account's sign-in has ended, they have no device to receive it (`subscribed: false`), every device it was sent to is gone, the notification was refused as too large, or the License Manager could not say whether it was delivered (`504 lm_indeterminate`; a notification is sent at most once). A License Manager older than 3.3.5 answers every Informer GO send failure that way, so against it nothing is retried. Message history is viewable via `GET /api/apps/{id}/messages`.
 
 ### Helping users opt in (**2026.2.0+**, origin mode)
 
@@ -658,11 +814,15 @@ if (state === 'off') {
 // n.disable() turns them off again (resolves 'off')
 ```
 
-`'not-installed'` means a browser tab or the app inside Informer GO — installing is the opt-in, so show install guidance there, not a button. Every method resolves `'unsupported'` on a path-mode server, and for sessions that act for someone else or have no Informer user to notify: a share link, an admin impersonating a user, an app account's sign-in (`accounts:`), and a draft preview (the App Builder's `-draft` origin is not the installed app). Web Push goes through the License Manager's relay, so on a server whose License Manager connection is configured offline every method resolves `'unsupported'` too. Where the License Manager has no relay (one older than 3.3.5), `GET /_app/push` answers `501 web_push_unavailable`: no banner shows and `enable()` resolves `'unsupported'`. Either way nobody can subscribe, so the `email()` fallback carries everything. The installed app never subscribes on its own; on load it only repairs a subscription the browser already holds, so a user's "off" stays off.
+`'not-installed'` means a browser tab or the app inside Informer GO — installing is the opt-in, so show install guidance there, not a button. Every method resolves `'unsupported'` on a path-mode server, and for sessions that act for someone else or have no one to notify: a share link, an admin impersonating a user, and a draft preview (the App Builder's `-draft` origin is not the installed app). A person signed in with one of the app's own accounts (`accounts:` — local, OIDC or a connected realm) turns notifications on like an Informer user. Web Push goes through the License Manager's relay, so on a server whose License Manager connection is configured offline every method resolves `'unsupported'` too. Where the License Manager has no relay (one older than 3.3.5), `GET /_app/push` answers `501 web_push_unavailable`: no banner shows and `enable()` resolves `'unsupported'`. Either way nobody can subscribe, so the `email()` fallback carries everything. The installed app never subscribes on its own; on load it only repairs a subscription the browser already holds, so a user's "off" stays off.
+
+**An app account's notifications last as long as the sign-in that turned them on.** Signing out, a password reset or disabling the account ends them, and `notify()` then answers `subscribed: false` (the message goes `dead`: "sign-in to this app has ended", or "has no notification subscription for this app" once realm sign-outs have ended every device it stored). A local or OIDC account that signs out on one device is signed out on all of them, so its other devices go quiet too; a realm account signs out one device at a time. A realm account's also end, on every device, when the realm's directory removes the person, an administrator changes how the realm signs people in, or the tenant's second-factor policy changes. Delivery asks the realm's connected directory about a realm account at most once a day (a realm with none connected is not asked), so a removal nothing reported to Informer can take up to a day to stop them (that message goes `dead`: "sign-in to this app has ended (directory-absent)"). While the directory cannot answer, a message to a realm account stays `pending` with "The realm directory did not answer", using none of its attempts, and goes `dead` only once it is an hour old. A session that only ran out ends nothing. Signing in again and opening the installed app restores them with no second "Turn on", and deleting the account removes its subscriptions. Nothing for the app to write: no cleanup at sign-out, no re-subscribe at sign-in.
+
+**A shared device belongs to whoever turned notifications on.** When someone else opens the installed app on that browser, Informer users included, the load-time repair is refused (`PUT /_app/push` answers `409 subscription_belongs_to_another`), the first person stops receiving there, and the page shows the second person `'off'`, with the banner when the app declares it, so they can turn on their own. `enable()` from a click takes the browser over.
 
 **An app that ships its own service worker** must add `importScripts('/_app/push-sw.js');` to it, or its worker replaces the platform's and notifications never show. The failure is silent: `enable()` still subscribes and resolves `'on'`, and `notify()` reports `subscribed: true`, but nothing appears. The platform owns the app's push subscription: one the app makes itself, with its own VAPID key, is replaced the next time the app opens — always send through `notify()`.
 
-**Not emulated in dev.** Under `npm run dev`, `notify()` logs to the console and resolves `{ id }` with no `subscribed`, and `window.__INFORMER__.notifications` is absent, so the feature-detect above lands on `'unsupported'`. Test delivery on a deployed origin-mode server, with the **published** app installed and opened as yourself, not the draft preview.
+**Not emulated in dev.** Under `npm run dev`, `notify()` logs to the console and resolves `{ id }` with no `subscribed` (the 2026.2.0 recipients need plugin **2.16.0+**; below it the dev `notify()` takes a username string only, and throws on `request.user` and on a bulk item's `to` or `account`, so pass `request.user.username` there), and `window.__INFORMER__.notifications` is absent, so the feature-detect above lands on `'unsupported'`. Test delivery on a deployed origin-mode server, with the **published** app installed and opened as yourself, not the draft preview.
 
 ## Using `email()`
 
@@ -700,13 +860,14 @@ const { ids, queued } = await email([
 
 ## Using `crypto`
 
-Host-backed cryptographic helpers, available in server routes, webhooks, and agent tools alike. **Every method is async** — `await` them.
+Host-backed cryptographic helpers, available in server routes, webhooks, and agent tools alike. **Every method is async** — `await` them — except, on **2026.2.0+**, `randomUUID` and `getRandomValues`, which are synchronous (an `await` in front of `randomUUID` still works). From 2026.2.0 the same object is also the global `crypto`. Under `npm run dev` the argument's `crypto` stays async and has no `getRandomValues` (plugin 2.16.0 included), so keep the `await` on `randomUUID()`, which works on every version and in dev.
 
 | Method | Description |
 |--------|-------------|
 | `crypto.hmac(algorithm, key, data, encoding?='hex')` | HMAC digest |
 | `crypto.hash(algorithm, data, encoding?='hex')` | Plain digest (e.g. `sha256`) |
-| `crypto.randomUUID()` | RFC 4122 v4 UUID |
+| `crypto.randomUUID()` | RFC 4122 v4 UUID (synchronous on **2026.2.0+**) |
+| `crypto.getRandomValues(typedArray)` | Fills an integer typed array with secure random values and returns it, synchronously, at most 65,536 bytes per call. **2026.2.0+** |
 | `crypto.randomBytes(length, encoding?='hex')` | Random bytes (length capped at 1024; lengths ≤ 0 are silently clamped to 1) |
 | `crypto.timingSafeEqual(a, b)` | Constant-time compare; `false` on length mismatch. **Throws on `null`/`undefined` inputs** — guard missing headers with `\|\| ''`. Use instead of `===` for secrets/signatures. |
 | `crypto.verifyHmac(algorithm, key, data, signature, encoding?='hex')` | Compute HMAC + constant-time compare → boolean. The safe way to verify webhook signatures. **Throws on a `null`/`undefined` signature** — guard a missing header with `\|\| ''`. |
@@ -716,7 +877,7 @@ Host-backed cryptographic helpers, available in server routes, webhooks, and age
 
 ```javascript
 const sig = await crypto.hmac('sha256', secret, payload, 'hex');
-const id = await crypto.randomUUID();
+const id = await crypto.randomUUID(); // keep the await: below 2026.2.0 and under `npm run dev` it returns a Promise
 const ok = await crypto.verifyHmac('sha256', secret, request.rawBody, header);
 const token = await crypto.encrypt(JSON.stringify({ userId: 7 }), env.APP_SECRET);
 const { userId } = JSON.parse(await crypto.decrypt(token, env.APP_SECRET));
@@ -761,9 +922,10 @@ Server handlers run in a sandboxed V8 isolate. This means:
 - **No network access** — all external calls must go through `fetch()` (which enforces the whitelist, except for the items an action's handler was handed, **2026.2.0+**)
 - **`jwt` and `accounts` are host-backed** (**2026.2.0+**, async) — `jwt.sign` signs with an App key whose private half stays on the server; `jwt.verify` / `jwt.decode` check and read tokens against keys you hand over and reach no network, so fetch a signer's key set through an Integration or slot. `accounts.beginSignIn` / `finishSignIn` bind a sign-in's state to the requesting browser with a cookie and work only before the handler responds. Errors carry a stable `err.code`. See `app-standards.md`.
 - **No filesystem** — use `query()` for persistence (a `cli/` command in a session reaches the person's own folders through `client.files` — `cli.md`)
-- **No `URL` or `URLSearchParams`** — the isolate has JavaScript's built-ins, not the browser's or Node's web APIs, so `new URL(...)` throws a `ReferenceError` (inside a `try` it fails silently). Take addresses apart with a regex or string methods, and build query strings with `encodeURIComponent`. There is no `request.url` either; read `request.path` / `request.query` / `request.params`, and `request.app` for the App's own addresses.
+- **Standard web globals from 2026.2.0** — `URL`, `URLSearchParams`, timers, `TextEncoder` / `TextDecoder`, `structuredClone`, `AbortController`, `Headers`, `Event` / `EventTarget` and `crypto.getRandomValues` (see **Web standard globals** under [Handler Structure](#handler-structure)). **Below 2026.2.0 there are none**: the isolate has JavaScript's built-ins only, so `new URL(...)` throws a `ReferenceError` (inside a `try` it fails silently); take addresses apart with a regex or string methods and build query strings with `encodeURIComponent`. On every version there is no `request.url`; read `request.path` / `request.query` / `request.params`, and `request.app` for the App's own addresses.
+- **Timers end with the run** (**2026.2.0+**) — a timeout or interval still pending when the handler settles is cleared, never fired, and a pending one does not keep the handler alive. Below 2026.2.0 there are no timers.
 - **`fetch()` returns binary as a base64 envelope** — a response under 400 that isn't JSON, `text/*` or an event stream (SVG and `.wasm` included) arrives as `{ status, body, encoding: 'base64', contentType, headers }`; an empty one has no `encoding`. Forward it as-is, or decode bytes with `atob()` + `charCodeAt` (never `base64Decode()`, which returns UTF-8 text). See pitfall 5 under [Using `fetch()`](#using-fetch).
-- **Files and large data bypass the isolate** — `uploads` / `downloads` handles move bytes host-side (staging store ↔ Postgres ↔ browser); only `text()` / `json()` / `base64()` / `extractText()` bring bytes in, capped at 10 MB. A handle as `context.<slot>.request()` `data` / `form`, or `into`, moves bytes between the staging store and an integration host-side too. See `streams.md`.
+- **Files and large data bypass the isolate** — `uploads` / `downloads` handles move bytes host-side (staging store ↔ Postgres ↔ browser); only `text()` / `json()` / `base64()` / `extractText()` bring bytes in, capped at 10 MB. A handle as `context.<slot>.request()` `data` / `form`, or `into`, moves bytes between the staging store and an integration host-side too. See `streams.md`. A `column()` body (**2026.2.0+**) sends a stored `bytea` value to the browser host-side as well: [Serving a stored file](#serving-a-stored-file-202620).
 - **`load()` and `schedule()` hand work to the host** — a load is a task outside the isolate, so the route returns `{ id, status: 'queued' }` at once and its timeout does not bound the load. `schedule()` timers live in the server process and are lost on restart, so a minute-cron automation stays the durable sweeper. Below 2026.2.0 neither is in the bag. See `warehouse-etl.md`.
 - **`embed()` is bounded** — at most 100,000 characters per call and 100 calls per handler invocation, and refused once the app's compute budget is exhausted. Every call is billed, so embed a corpus in the `embeddings/` pump, not per request. See `embeddings.md`.
 - **`btoa()` and `atob()` are available** — base64 encode/decode strings (Latin-1 only, per spec)
@@ -820,6 +982,8 @@ my-app/
       [id]/
         approve.js        → POST /orders/:id/approve
         line-items.js     → GET,POST /orders/:id/line-items
+    files/
+      [...path].js        → GET /files/:path+   (2026.2.0+: the rest of the path)
   public/
     favicon.svg
   src/
@@ -929,6 +1093,10 @@ Server routes run locally during `npm run dev` via Vite's `ssrLoadModule()`. The
 
 No extra configuration is needed beyond having `.env` set up with `INFORMER_URL` and credentials. If your handlers use `query()`, ensure `migrations/` exists so the workspace is auto-provisioned (see `persistence.md`).
 
-**Not emulated in dev.** The dev handler bag carries `request`, `context`, `query`, `fetch`, `respond`, `emit`, `broadcast`, `notify`, `email`, `embed`, `crypto`, `markdown`, `uploads`, `downloads`, `log`, `env`, and `platform` — but not `transaction()`, `extractText()`, or the `base64*` helpers. A handler that uses one of those works only against a deployed app. With plugin 2.15.0+ the dev bag also carries `jwt` and (in `server/` handlers) `accounts`, whose methods all throw (`jwt_failed`, `accounts_unavailable`) with a message to deploy; with older plugins both are `undefined` in dev. `config.crossSite`, `public:` serving and allowed sites are not mirrored either (`platform.capabilities.publicAccess` / `accounts` / `embedding` are `false`) — see `app-standards.md`. `config.action` adds nothing to Informer's menus in dev, and `fetch()` there reads as the developer with no whitelist and no grant, so it reaches more than a deployed action can: a read that works in dev may answer `403` once deployed. Test actions against a deployed App. From plugin 2.11.0 the dev server also runs `channels/` handlers (`join` / `joined` / `leave` / event exports) and the page's `send()` — see `channels.md`.
+**Catch-all routes in dev, and in the `openapi.json` a marketplace publish freezes,** need plugin **2.16.0+**, which maps them as the server does. Below it `npm run dev` treats `[...path].js` as a one-segment parameter named `...path`, so a deeper path is not handled locally and goes on through the `/api` proxy to the server, and `informer-publish` / `informer-ci` freeze the route with a literal `:...path` segment and no `path` parameter. A deploy is unaffected by the plugin version: the server derives the routes from the uploaded files.
+
+**Not emulated in dev.** The dev handler bag carries `request`, `context`, `query`, `fetch`, `respond`, `emit`, `broadcast`, `notify`, `email`, `embed`, `crypto` (every method async, no `getRandomValues`, even with plugin 2.16.0), `markdown`, `uploads`, `downloads`, `log`, `env`, and `platform` — but not `transaction()`, `extractText()`, or the `base64*` helpers. A handler that uses one of those works only against a deployed app. With plugin 2.15.0+ the dev bag also carries `jwt` and (in `server/` handlers) `accounts`, whose methods all throw (`jwt_failed`, `accounts_unavailable`) with a message to deploy; with older plugins both are `undefined` in dev. `config.crossSite`, `public:` serving and allowed sites are not mirrored either (`platform.capabilities.publicAccess` / `accounts` / `embedding` are `false`) — see `app-standards.md`. `config.action` adds nothing to Informer's menus in dev, and `fetch()` there reads as the developer with no whitelist and no grant, so it reaches more than a deployed action can: a read that works in dev may answer `403` once deployed. Test actions against a deployed App. From plugin 2.11.0 the dev server also runs `channels/` handlers (`join` / `joined` / `leave` / event exports) and the page's `send()` — see `channels.md`.
+
+**`column()` in dev** needs plugin **2.16.0+**, which reads the value from the dev workspace in slices and answers byte ranges as the server does. Below it `column` is `undefined` in the dev bag, so the `typeof column === 'function'` fallback above is what `npm run dev` takes. A deploy is unaffected by the plugin version.
 
 `embed()` is present but throws: the dev mirror reports `platform.capabilities.embeddings === false` and the pump never runs locally, so an app sees in dev exactly what it sees on an install without the feature — a written explanation rather than a bare "embed is not a function". **Feature-detect on `platform?.capabilities?.embeddings`, not `typeof embed`**, which only distinguishes an older server (no `embed` at all) from a newer one; keep the optional chaining, since an older server has no `platform` either. See `embeddings.md`. **2026.1.4+**, plugin **2.12.0+**: `informer({ mock: { platform: { capabilities: { embeddings: true } } } })` binds the dev `embed()` to the deployed app's `_embed` route instead; what that needs, costs, and does not do is under Feature detection in `embeddings.md`.

@@ -25,6 +25,8 @@ File paths under `webhooks/` map to URL routes, same pattern as `server/`:
 | `webhooks/stripe/payment.js` | `/stripe/payment` | `/api/apps/{id}/_hook/stripe/payment` |
 | `webhooks/slack/commands.js` | `/slack/commands` | `/api/apps/{id}/_hook/slack/commands` |
 
+**2026.2.0+** A final `[...param]` segment takes the rest of the path here too (`webhooks/relay/[...path].js`), with the rules in `server-routes.md`, Catch-all routes.
+
 ## Handler Structure
 
 Webhook handlers use the same export pattern as server routes. The handler context includes `crypto` for HMAC verification and `request.rawBody` for the original request bytes:
@@ -119,13 +121,14 @@ Webhook handlers receive the **same bag as server routes** (see `server-routes.m
 | Callback | Description |
 |----------|-------------|
 | `query(sql, params?)` | Execute SQL against the app's workspace |
+| `column(sql, params?)` | **2026.2.0+** Name one stored `bytea` value as the response `body`; the server sends it, with byte ranges, and the bytes never enter the isolate. `undefined` below that release. See "Serving a stored file" in `server-routes.md`. |
 | `fetch(path, options?)` | Make authenticated API calls (runs as app owner). A binary response arrives as a base64 envelope — see pitfall 5 under "Using `fetch()`" in `server-routes.md` |
 | `context.<slot>.<method>()` | Typed bound dependencies (see `informer-yaml.md`) |
 | `emit(event, payload?)` | Fire app events (trigger agents) |
 | `broadcast(channel, event, payload?, options?)` | Push a fire-and-forget frame to every open page subscribed to `channel` — the natural way to tell dashboards a webhook landed (origin-mode servers only). Resolves `{ ok: true, seq }`; pass `{ replay: false }` for frames not worth replaying to a reconnecting page. See `channels.md`. |
 | `notify(user, message)` / `email(to, message)` | Enqueue a push notification / email |
-| `respond(response)` | Send early response while handler continues in background. Same shape as handler return: plain value (wrapped as 200 JSON), `{ status, body }`, or `{ status, headers, body, encoding: 'base64' }` for binary. **2026.1.4+** the work after it is billed, capped by `app.routes.maxBackgroundPerApp`, and logged to the Logs tab when it fails — see `server-routes.md`. |
-| `crypto` | `hmac`, `hash`, `randomUUID`, `randomBytes`, `timingSafeEqual`, `verifyHmac`, `encrypt`/`decrypt` (AES-256-GCM), `verify` — all async. Use `verifyHmac` for signature checks. See `server-routes.md`. |
+| `respond(response)` | Send early response while handler continues in background. Same shape as handler return: plain value (wrapped as 200 JSON), `{ status, body }`, `{ status, headers, body, encoding: 'base64' }` for binary, or (**2026.2.0+**) `{ status, headers, body: column(sql, params) }` for a stored file. **2026.1.4+** the work after it is billed, capped by `app.routes.maxBackgroundPerApp`, and logged to the Logs tab when it fails — see `server-routes.md`. |
+| `crypto` | `hmac`, `hash`, `randomUUID`, `randomBytes`, `timingSafeEqual`, `verifyHmac`, `encrypt`/`decrypt` (AES-256-GCM), `verify` — async (**2026.2.0+** deployed, `randomUUID` and `getRandomValues` are synchronous). Use `verifyHmac` for signature checks. See `server-routes.md`. |
 | `jwt` | **2026.2.0+** `sign` with the App's own `keys:` (a signed webhook the receiver checks against the App's `/.well-known/jwks.json`), `verify` / `decode` tokens others sign. See `app-standards.md`. |
 | `accounts` | **2026.2.0+** Present, but a delivery comes from another server, never a browser, so `beginSignIn` / `finishSignIn` always throw `accounts_no_browser` here. Outside sign-ins belong on `server/` routes — `app-standards.md`. |
 | `markdown(text)` | Convert markdown text to HTML (async). Uses `marked`. |
@@ -136,6 +139,8 @@ Webhook handlers receive the **same bag as server routes** (see `server-routes.m
 | `base64UrlDecode(encoded)` *(global — call by name, not on the handler argument)* | Decode base64url to UTF-8 string (async). Ideal for Gmail API payloads. |
 | `base64UrlEncode(string)` *(global — call by name, not on the handler argument)* | Encode UTF-8 string to base64url (async). |
 | `env` | App environment variables — decrypted values from the app's Environment (set in the **Admin → Environment** tab, or declared as keys in `informer.yaml` `env:`). Encrypted at rest; never returned by any API. |
+
+**2026.2.0+** the standard web globals are there too (`URL`, `URLSearchParams`, timers that end with the run, `TextEncoder`, `structuredClone`, `AbortController`, `Headers`, …): see "Web standard globals" in `server-routes.md`. Below it, parse a form body or query string by hand.
 
 Webhook routes also provide `request.rawBody` — the original request body as a string, preserving the exact bytes sent by the caller. Use this for HMAC signature verification (not `request.body`, which is parsed JSON).
 

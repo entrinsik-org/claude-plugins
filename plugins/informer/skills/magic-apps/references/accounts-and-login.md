@@ -1,6 +1,6 @@
 # App Accounts, Public Serving & Login (App API v2 origins)
 
-> **Load this reference when:** people should sign in with their organization's identity provider (Entra, Okta, Google, any SSO the tenant has set up) on the app's own page, with no Informer screens (`accounts.tenant`, `/_auth/providers`, the app's Single sign-on section, Informer users vs app accounts); reading what the identity provider or SCIM says about a person (custom user fields: department, manager, location); serving pages or routes to people who aren't signed in (`public: true`, `server/public/**`), giving the app its own sign-up/login (`accounts.issuers.local`, `/_auth/*`, password reset), OIDC sign-in (`/_auth/oidc/{name}`), "Sign in with Informer" (`/_auth/informer`), accepting other apps' users (`accounts.accept`), or reading the unified `request.user` / `request.roles`.
+> **Load this reference when:** people should sign in with their organization's identity provider (Entra, Okta, Google, any SSO the tenant has set up) on the app's own page, with no Informer screens (`accounts.tenant`, `/_auth/providers`, the app's Single sign-on section, Informer users vs app accounts); reading what the identity provider or SCIM says about a person (custom user fields: department, manager, location); serving pages or routes to people who aren't signed in (`public: true`, `server/public/**`), giving the app its own sign-up/login (`accounts.issuers.local`, `/_auth/*`, password reset), OIDC sign-in (`/_auth/oidc/{name}`, Sign in with Apple's names and emails with `responseMode: form_post`), "Sign in with Informer" (`/_auth/informer`), accepting other apps' users (`accounts.accept`), reading the unified `request.user` / `request.roles`, or sending a push notification to one of the app's own accounts (`notify()` — the recipe itself is in `server-routes.md`).
 >
 > **Not in this file:** a sign-in that leaves the App and comes back (`accounts.beginSignIn` / `finishSignIn`), forms another site posts (`config.crossSite`), signing and checking tokens (`keys:`, `jwt`), another site showing the App in a frame (`embedding:`, Allowed sites), and the LTI 1.3 gateway example — see `app-standards.md`. Token-gated machine callbacks — see `webhooks.md`.
 >
@@ -34,7 +34,8 @@ Whatever the door, your handlers see the same thing:
 
 ```js
 request.user = {
-    id,        // stable account uuid — key your data on this
+    id,        // stable account uuid. An Informer user has one only on a request from the app's own pages on an
+               // origin-mode server, so key data on username ?? id (see server-routes.md → request.user)
     issuer,    // 'informer' | 'local' | 'oidc:<name>' | 'realm:<digest>' | 'app:<callerAppId>'
     subject,   // identity at the issuer (username / email / oidc sub / caller account id)
     email, name, claims
@@ -65,7 +66,7 @@ public: true          # host page + compiled assets serve ANONYMOUSLY
   public routes are the human surface.
 - A **`POST` under `server/public/` with `config.crossSite: true`** takes a
   form another site posts (an LTI launch, a payment provider's return), always
-  signed out whatever cookie rides; every other cross-site post is refused.
+  signed out whatever cookie rides; every other cross-site post to the app's routes is refused.
   See `app-standards.md`.
 
 Being a real origin, a public app can also ship a web-app manifest, a
@@ -336,6 +337,60 @@ id_token) and JIT-creates the account on first login. The client secret
 lives in the app's **encrypted environment** (Environment tab / CLI), never
 the manifest.
 
+**Sign in with Apple — names and emails (2026.2.0+, I5-13810).** Apple sends
+a person's name and email only as a form post from its own site, and refuses
+the `name email` scopes on the plain redirect. Declare both:
+
+```yaml
+accounts:
+  issuers:
+    oidc:
+      apple:
+        discovery: https://appleid.apple.com/.well-known/openid-configuration
+        clientId: com.example.signin        # the Services ID
+        scope: openid name email
+        responseMode: form_post             # Apple answers with POST /_auth/oidc/apple/callback
+        defaultRole: member                 # Apple sends no group claim for roleClaim
+```
+
+Before anyone signs in, have all of this in place. The first sign-in is the
+one that carries the name, and a sign-in refused after Apple's post loses it
+for good:
+
+- **The Return URL.** The Services ID lists
+  `https://<the App's origin>/_auth/oidc/apple/callback`, exactly what the
+  start sends as `redirect_uri`.
+- **The client secret.** `OIDC_APPLE_CLIENT_SECRET` (or `clientSecretEnv`)
+  in the App's environment is sent to Apple's token endpoint as is. Apple's
+  client secret is an ES256 JWT the author signs with their Sign in with
+  Apple key, valid for at most 6 months (Apple's docs: "Creating a client
+  secret"). Once it lapses, every sign-in ends in
+  `/?auth_error=oidc_exchange_failed` until a new one is saved.
+
+- `responseMode: form_post` makes the start ask for `response_mode=form_post`
+  and opens `POST /_auth/oidc/{name}/callback` for that issuer only (`404`
+  for others). The post is exempt from the origin's `Origin` check and is
+  decided by the same signed state, browser cookie, one-time claim and nonce
+  as the GET. It answers `303` to the landing path.
+- **Needs an `https` App origin.** The browser binding is
+  `__Host-app_oidc_post_txn`, `SameSite=None`; on plain http it falls back to
+  Lax, which a cross-site post never carries, so every sign-in ends in
+  `oidc_state_invalid`.
+- **The name:** Apple posts it (`user`, unsigned) only on a person's FIRST
+  authorization of the app. It fills `request.user.name` only where neither
+  the signed id_token nor the account has one, and never replaces one.
+  Accounts created earlier with `scope: openid` have no name, and the switch
+  gives them none, since Apple doesn't post `user` again to someone who has
+  already authorized the app: keep a way to ask them for it. The email comes
+  from the signed id_token. A person who picks Hide My Email gets a
+  `@privaterelay.appleid.com` address, which accepts mail only from sending
+  domains registered with Apple (Sign in with Apple › Email Communication).
+- Apple's cancel (`user_cancelled_authorize`) comes back as
+  `/?auth_error=oidc_denied`.
+- A server without I5-13810 (earlier 2026.2.0 builds) drops `responseMode`
+  at deploy and takes only the redirect: keep `scope: openid` there (no name
+  or email), or Apple refuses the sign-in.
+
 ## Sign in with Informer
 
 Link to **`GET /_auth/informer`** (optionally `?to=/path`). Ambient — no
@@ -378,6 +433,21 @@ Informer-users connection's default role is one of those shares, made when
 a person signs in through it; disconnecting the provider withdraws it and
 leaves every other grant.
 
+## Notifying an account
+
+A person signed in with a `local`, `oidc:*` or `realm:*` account turns push
+notifications on in the installed app like an Informer user, and `notify()`
+reaches them: `notify(request.user, …)` for whoever made the request, or the
+`request.user.id ?? request.user.username` the app stored, passed back as it
+is (an account always has an `id`; an Informer user sometimes has only a
+`username`). The server works out whether a recipient is an account or an
+Informer user, so no code branches on `issuer`. Their notifications last as
+long as the sign-in that turned them on (a sign-out, a password reset or
+disabling the account ends them; for a realm account so does its directory
+removing the person, a change to how the realm signs people in, or a change
+to the tenant's second-factor policy; signing in again and opening the
+installed app restores them). See `server-routes.md` → "Using `notify()`".
+
 ## Hard limits to design around
 
 - Account (`local`/`oidc:*`/`realm:*`/`app:*`) sessions can NEVER call
@@ -389,8 +459,11 @@ leaves every other grant.
 - `/_auth` and public serving are origin-mode only.
 - POSTs to `/_auth/*` are CSRF-gated by the Origin header — same-origin
   `fetch` from your own pages passes automatically; naked server-to-server
-  calls are rejected by design (use webhooks for machines). The same
-  `Origin` gate covers the app's API routes, with one opening: a
+  calls are rejected by design (use webhooks for machines). The one
+  exception is a `responseMode: form_post` issuer's
+  `POST /_auth/oidc/{name}/callback`, which the provider posts from its own
+  site and which its signed state, browser cookie and nonce decide (above).
+  The same `Origin` gate covers the app's API routes, with one opening: a
   `config.crossSite` route under `server/public/` (`app-standards.md`).
 - An outside sign-in (an LTI launch, an OAuth-style redirect to another site)
   keeps its `state` and `nonce` with `accounts.beginSignIn` /

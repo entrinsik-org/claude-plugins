@@ -15,7 +15,7 @@ A `channels/` file normally runs every export in a fresh sandbox: each join, lea
 | Push a fact to open pages when server code changes something | `broadcast()` from the route, or the `channels:` relay — `channels.md` |
 | Gate who hears a channel, react to joins/leaves, take a message and write it down | An ordinary `channels/` file — `channels.md` |
 | State held **between** messages (positions, a roster, a board), updated by every page's inputs | An actor |
-| Something that happens on a **clock** (a game step, a countdown, a periodic state stream) | An actor with `config.actor.tick` — handlers have no `setTimeout` / `setInterval` |
+| Something that happens on a **clock** (a game step, a countdown, a periodic state stream) | An actor with `config.actor.tick` — handler timers end with the call that set them (**2026.2.0+**; none below it) |
 | Anything that must survive a server restart | The workspace database (`query()`), from the actor or a route; a [snapshot](#snapshots) only carries state across a redeploy or a restart, it is not a record |
 
 An actor is memory, not storage: keep what matters in the database and what is only *live* in the actor.
@@ -138,7 +138,7 @@ The channel bag (`channel`, `payload`, `request`, `query`, `transaction`, `emit`
 - `request` is the sender for `join`, `joined`, `leave` and events, and **`null`** for `start`, `tick`, `stop` and `snapshot`.
 - `query()` and `transaction()` work. The actor opens a workspace connection on the first query and closes it after 10 s without one, so an actor waiting between ticks holds no connection.
 - `log()` lands in the App's Logs tab (`source: 'channel'`, with the channel name). A throwing export is logged once per export per metering window, not 60 times a second.
-- No `setTimeout` / `setInterval` — `tick` is the only clock. Work an export starts and does not await keeps running, is billed, and past `callTimeoutMs` of such CPU in one window stops the actor as hung.
+- `tick` is the only steady clock. Below 2026.2.0 there is no `setTimeout` / `setInterval`; **2026.2.0+** timers run during a call (`send()`, a join, a `tick()`) and are cleared when it ends, and a timer the actor's file sets as it loads never runs. Work an export starts and does not await keeps running, is billed, and past `callTimeoutMs` of such CPU in one window stops the actor as hung.
 
 ## Broadcasting from an actor
 
