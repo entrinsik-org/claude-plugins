@@ -1,10 +1,10 @@
 # Embedded copilots
 
-> **Load this reference when:** building a copilot or chat into the App; any `_chat` / `_completion` / `_object` call; wiring `useChat` / `DefaultChatTransport`; client tools and tool approvals; an attached App's tool that asks the person a question (`elicitation`, `_answer`); calling a model from a `server/` route; moving an App off `__INFORMER__.openChat()` / `showCopilot()` / `registerTool()`.
+> **Load this reference when:** building a copilot or chat into the App; any `_chat` / `_completion` / `_object` call; wiring `useChat` / `DefaultChatTransport`; client tools and tool approvals; an attached App's tool that asks the person a question (`elicitation`, `_answer`); a chat request the server paused (`CHAT_PAUSED`, a spending limit, `resume`, Continue) or a reply cut off at its output limit; calling a model from a `server/` route; moving an App off `__INFORMER__.openChat()` / `showCopilot()` / `registerTool()`.
 >
 > **Not in this file:** event-driven agents that run without a user (`agents.md`); writing the `mcp/` tools a copilot attaches with `appIds`, including tools that ask (`mcp.md`); the skills attached Apps bring (`skills.md`); live updates between tabs (`channels.md`); the handler bag and `config` exports (`server-routes.md`).
 >
-> **Availability:** the core pattern works on every 2026.1.x server: `POST /api/models/{model}/_chat`, its automatic grant to every App, and `system` + `dynamicSystem` all shipped in **2026.1.0**. Attaching other Apps' `mcp/` tools with `appIds` (and the tool-approval flow they bring) needs **2026.1.4+**. Below that the `_chat` validator strips unknown keys, so `appIds` is dropped silently and its tools never appear. Detect it with `window.__INFORMER__.platform` (absent below 2026.1.4), and fall back to a client tool that calls one of your own routes, which reaches the other App through a `target: app` dependency slot. Recall over past chats and multi-tab sync ([Persisting the conversation](#persisting-the-conversation)) lean on 2026.1.4 features and carry their own tags. **2026.2.0+** (I5-13536): attached Apps' skills arrive as `getInstructions` topics, and `elicitation` on `_chat` plus `POST /api/apps/{id}/tools/{name}/_answer` let an attached tool ask the person mid-call ([Tools that ask the person](#tools-that-ask-the-person)); older servers strip `elicitation`, so such a tool fails there as it does for a page that omits it. **Legacy:** `__INFORMER__.openChat()`, `showCopilot()` and `registerTool()` still drive Informer GO's docked copilot sidebar through 2026.2.0. Don't add new uses; replace them with the embedded pattern ([Moving off the GO sidebar calls](#moving-off-the-go-sidebar-calls)).
+> **Availability:** the core pattern works on every 2026.1.x server: `POST /api/models/{model}/_chat`, its automatic grant to every App, and `system` + `dynamicSystem` all shipped in **2026.1.0**. Attaching other Apps' `mcp/` tools with `appIds` (and the tool-approval flow they bring) needs **2026.1.4+**. Below that the `_chat` validator strips unknown keys, so `appIds` is dropped silently and its tools never appear. Detect it with `window.__INFORMER__.platform` (absent below 2026.1.4), and fall back to a client tool that calls one of your own routes, which reaches the other App through a `target: app` dependency slot. Recall over past chats and multi-tab sync ([Persisting the conversation](#persisting-the-conversation)) lean on 2026.1.4 features and carry their own tags. **2026.2.0+** (I5-13536): attached Apps' skills arrive as `getInstructions` topics, and `elicitation` on `_chat` plus `POST /api/apps/{id}/tools/{name}/_answer` let an attached tool ask the person mid-call ([Tools that ask the person](#tools-that-ask-the-person)); older servers strip `elicitation`, so such a tool fails there as it does for a page that omits it. **2027.1.0+** (I5-13897): the server pauses a request that reaches its spending limit or keeps repeating one failing call, and `resume` on `_chat` continues it ([Paused requests](#paused-requests)). Older servers never pause and strip `resume`, so the handling is safe to ship everywhere and needs no detection. **Legacy:** `__INFORMER__.openChat()`, `showCopilot()` and `registerTool()` still drive Informer GO's docked copilot sidebar through 2026.2.0. Don't add new uses; replace them with the embedded pattern ([Moving off the GO sidebar calls](#moving-off-the-go-sidebar-calls)).
 
 An embedded copilot is a chat the App builds into its own UI and streams from Informer's model endpoint. It looks like the rest of the App, sees exactly what the user is looking at, acts through the App's own routes, and works wherever the App runs: a browser tab, the App's own origin, an installed PWA, or inside Informer GO. Nothing about it depends on a host page beside the App.
 
@@ -40,6 +40,7 @@ export function useCopilot({ model, system, getContext }) {
     const live = useRef({ model, system, getContext });
     live.current = { model, system, getContext };
     const autoSends = useRef(0);
+    const resumeNext = useRef(false);   // set by resume(); the next post reads and clears it
     const addToolOutputRef = useRef(null);
 
     // Built once, so its closures see only the first render: read the live values from `live`.
@@ -47,6 +48,8 @@ export function useCopilot({ model, system, getContext }) {
         api: `/api/models/${model}/_chat`,
         prepareSendMessagesRequest: async ({ messages, trigger, messageId, id }) => {
             const { model, system, getContext } = live.current;
+            const resuming = resumeNext.current;
+            resumeNext.current = false;
             // Per-turn context is a nicety: if it fails, the turn still goes.
             const ctx = await getContext(messages).catch(() => null);
             return {
@@ -56,7 +59,8 @@ export function useCopilot({ model, system, getContext }) {
                     system,
                     dynamicSystem: ctx?.dynamicSystem || undefined,
                     tools: CLIENT_TOOLS,
-                    outputSize: 'medium'
+                    outputSize: 'medium',
+                    resume: resuming || undefined   // only the one post resume() makes, on the person's click
                 }
             };
         }
@@ -68,6 +72,7 @@ export function useCopilot({ model, system, getContext }) {
         sendAutomaticallyWhen: (o) => {
             // A hard ceiling: a tool loop that never settles must not bill a request every few seconds.
             if (autoSends.current >= MAX_AUTO_SENDS) return false;
+            if (waitsOnPerson(o.messages.at(-1))) return false;   // the person continues it, never the page
             const go = lastAssistantMessageIsCompleteWithToolCalls(o) || lastAssistantMessageIsCompleteWithApprovalResponses(o);
             if (go) autoSends.current += 1;
             return go;
@@ -83,7 +88,7 @@ export function useCopilot({ model, system, getContext }) {
 
     // Busy spans the gap between tool steps: after a tool answers, the SDK sends the
     // next request by itself, and treating that beat as "done" makes UI flash in and out.
-    const continuing = chat.status === 'ready' && chat.messages.length > 0 &&
+    const continuing = chat.status === 'ready' && chat.messages.length > 0 && !waitsOnPerson(chat.messages.at(-1)) &&
         (lastAssistantMessageIsCompleteWithToolCalls({ messages: chat.messages }) ||
          lastAssistantMessageIsCompleteWithApprovalResponses({ messages: chat.messages }));
     const busy = chat.status === 'submitted' || chat.status === 'streaming' || continuing;
@@ -93,7 +98,30 @@ export function useCopilot({ model, system, getContext }) {
         chat.sendMessage({ parts: [{ type: 'text', text }] });
     };
 
-    return { ...chat, busy, send };
+    // Continue on a paused request: posts the same messages again, adding none. The mark is a ref and not
+    // sendMessage's `body`, which the SDK repeats on every post it then makes by itself.
+    const resume = () => {
+        autoSends.current = 0;
+        resumeNext.current = true;
+        chat.clearError();
+        chat.sendMessage();
+    };
+
+    // What the reply waits on, once its turn is over: the old finishReason stays on it until the next turn starts.
+    const last = chat.messages.at(-1);
+    const paused = chat.status === 'error' ? isPauseRefusal(chat.error) : chat.status === 'ready' && isPaused(last);
+    const cutOff = chat.status === 'ready' && isCutOff(last);
+
+    return { ...chat, busy, send, resume, paused, cutOff };
+}
+
+const isPaused = (m) => ['spend-limit', 'repeated-failure'].includes(m?.metadata?.finishReason);
+const isCutOff = (m) => m?.metadata?.finishReason === 'length';   // see Cut-off replies
+const waitsOnPerson = (m) => isPaused(m) || isCutOff(m);
+
+// The server's refusal of a paused request's next post; see Paused requests
+function isPauseRefusal(err) {
+    try { return JSON.parse(err?.message)?.data?.code === 'CHAT_PAUSED'; } catch { return false; }
 }
 ```
 
@@ -119,6 +147,7 @@ A vanilla (no-build) App has no `useChat`. Read the stream directly and run the 
 | `webSearch` | `boolean` | Let the model search the web. |
 | `outputSize` | `string` | `small` / `medium` (default) / `large`. Caps reply length. |
 | `maxSteps` | `number` | Server-side tool rounds per request (default 20). With client tools the loop runs in the browser instead, through `sendAutomaticallyWhen`. |
+| `resume` | `boolean` | **2027.1.0+.** The person chose to continue a [paused request](#paused-requests); its spending starts over. Never send it from code on its own. |
 
 The server adds an `aiProgressMessage` parameter to every tool. The model fills it with a short "what I'm doing" line; show it on the tool card while the tool runs.
 
@@ -296,7 +325,7 @@ Streaming markdown looks broken unless the page manages it. The rules:
 Show `chat.error` inline with a retry that regenerates the turn, and say what went wrong in plain words:
 
 ```ts
-// useChat puts the refusal's JSON body ({ statusCode, error, message }) in err.message;
+// useChat puts the refusal's JSON body ({ statusCode, error, message, data? }) in err.message;
 // the vanilla reader below sets err.status instead.
 function statusOf(err) {
     if (err?.status) return err.status;
@@ -315,6 +344,28 @@ function describe(err) {
 // "Try again":
 chat.clearError(); chat.regenerate();
 ```
+
+### Paused requests
+
+**2027.1.0+** (I5-13897). A request is one user message and everything the chat does to answer it, the page's automatic continuations included. The server pauses one that reaches the tenant's spending limit per chat request (Administration > AI > Allowances), or whose model makes the same failing call five times in a row. The page learns of it in two places:
+
+- A turn the server stops between model calls, after tools it ran itself, ends with `finishReason` `spend-limit` or `repeated-failure` in the reply's `metadata` (`messageMetadata` on the `finish` event).
+- A turn that ends on the page's own tools finishes as usual, and the pause arrives on the next post. Any post of a paused request is refused with a **409** whose body carries `data.code` `CHAT_PAUSED` and `data.reason`, the same two values.
+
+Show a line such as "Paused: this request reached its spending limit." with a **Continue** button, for either one. The hook above answers both as `paused`, and `resume()` is the button's action.
+
+- **Only a click sends `resume`, and only on one post.** It starts the spending over and lets a repeated failure go on, so a page that sends it by itself, or on the automatic posts after the click, is the runaway chat the limit exists to stop.
+- **Don't offer Try again here.** It drops the finished work. After a spending pause it is refused as well, since the same words sent again stay part of the paused request for up to six hours; after a repeated failure it goes through and starts the work over. A message with other words starts a new request.
+- **Give every message an `id`** (`useChat` does). The server knows an unsaved chat by its first message's id; without one the limit holds only within a single post.
+
+### Cut-off replies
+
+**2027.1.0+** (I5-13891). A reply that reaches the model's output limit ends with `finishReason` `length` in its `metadata`. A tool call it was still writing never ran, nor did a complete one in the same step whose tool runs on the server. The server fails each (`tool-output-error`) just before the `finish` event.
+
+- **The page never goes on by itself**, even when every call has its answer: the next reply can reach the same limit, again and again. `waitsOnPerson` in the hook above holds it.
+- **Continue is a new message.** Show "This reply reached its output limit before it finished." with a **Continue** button that calls `send('Continue')`; the hook answers `cutOff` for it. `resume()` is for a paused request: it posts the reply back as the last message, and a model can refuse a chat that ends on its own words.
+
+### Session loss
 
 A session can end mid-use, and every request then fails quietly one by one. Route every App fetch through one helper that fires a single signed-out event on a 401, and show one "You're signed out" screen with a Sign in action. To probe whether the session is still alive, fetch an App route with `redirect: 'manual'`: an ended session answers with a redirect to sign in, and `manual` turns that into a plain failed response instead of a CORS error. An installed PWA also needs its service worker to serve the cached shell on an off-origin redirect, or the standalone window goes blank.
 
@@ -422,17 +473,18 @@ The stream is `text/event-stream` with CRLF framing: events are separated by `\r
 | `tool-input-available` | A tool call is ready | `toolCallId`, `toolName`, `input` |
 | `tool-input-error` | The model's call didn't fit the tool's schema; a `tool-output-error` follows | `toolCallId`, `toolName`, `input`, `errorText` |
 | `tool-output-available` | A server tool returned, including one that failed inside its handler: `output` is then `{ error, statusCode?, code? }` | `toolCallId`, `output` |
-| `tool-output-error` | The call never reached a handler (after `tool-input-error`) | `toolCallId`, `errorText` |
+| `tool-output-error` | The call never reached a handler (after `tool-input-error`, or in a [cut-off reply](#cut-off-replies)) | `toolCallId`, `errorText` |
 | `tool-approval-request` | A server tool needs approval | `approvalId`, `toolCallId` |
-| `finish-step` / `finish` | A step / the stream ended | |
+| `finish-step` / `finish` | A step / the stream ended | `finish`: `messageMetadata.finishReason`, `spend-limit` or `repeated-failure` on a [paused request](#paused-requests), `length` on a [cut-off reply](#cut-off-replies) (**2027.1.0+**) |
 | `error` | Stream error | `errorText` |
 
 A vanilla App runs the tool loop itself. `tool-input-available` fires for every valid tool call, including the ones the server runs (`functions`, `toolkitIds`, `appIds`), which are followed by their own `tool-output-available`. A call with malformed input arrives as `tool-input-error` instead, followed by `tool-output-error`. After the stream ends, append the assistant message with **every** call as a `tool-<name>` part: state `output-available` with the output (the server's for its tools, yours for yours), or state `output-error` with `errorText` for a call that errored, so the model sees the failure instead of an empty result. Run only your own tools, and post again if you ran any. Keep the same six-step ceiling.
 
-Three things the reader has to handle that `useChat` handles for you:
+Four things the reader has to handle that `useChat` handles for you:
 
-- **A refusal is JSON, not a stream.** Check `res.ok` before reading; a 4xx/5xx body is `{ statusCode, error, message }`. Keep the status on the error, so the page can say "out of AI budget" for a 402, "signed out" for a 401, or "AI isn't enabled for your account" for a 403 (see [Errors and session loss](#errors-and-session-loss)).
+- **A refusal is JSON, not a stream.** Check `res.ok` before reading; a 4xx/5xx body is `{ statusCode, error, message, data? }`. Keep the status on the error, so the page can say "out of AI budget" for a 402, "signed out" for a 401, or "AI isn't enabled for your account" for a 403 (see [Errors and session loss](#errors-and-session-loss)). Keep `data.code` too: a 409 with `CHAT_PAUSED` gets Continue, which posts the same `messages` with `resume: true` ([Paused requests](#paused-requests)).
 - **Stop has to abort the request.** Pass an `AbortController`'s `signal` to `fetch`; aborting ends the read with an `AbortError`. Keep the text that already arrived as the reply rather than discarding it. A Stop before the response arrives rejects `fetch` itself with `AbortError`; treat that as a stop too, not an error.
+- **A reply can wait on the person.** The `finish` event says so in `messageMetadata.finishReason`. A [paused](#paused-requests) one keeps its finished work, and Continue posts the same `messages` with `resume: true`. A [cut-off](#cut-off-replies) one ends the loop, whatever ran, and Continue is a new message.
 - **An `error` event can arrive mid-stream,** after text has already been shown. Surface it where the reply was going, and offer Try again.
 
 ```js
@@ -441,7 +493,7 @@ Three things the reader has to handle that `useChat` handles for you:
 async function readStream(res, onText) {
     const reader = res.body.getReader();
     const decoder = new TextDecoder();
-    let buffer = '', text = '';
+    let buffer = '', text = '', finishReason;
     const calls = [], serverOutputs = {}, serverErrors = {};
     try {
         while (true) {
@@ -459,6 +511,7 @@ async function readStream(res, onText) {
                 else if (e.type === 'tool-input-available' || e.type === 'tool-input-error') calls.push(e);
                 else if (e.type === 'tool-output-available') serverOutputs[e.toolCallId] = e.output;
                 else if (e.type === 'tool-output-error') serverErrors[e.toolCallId] = e.errorText;
+                else if (e.type === 'finish') finishReason = e.messageMetadata?.finishReason;
                 else if (e.type === 'error') throw Object.assign(new Error(e.errorText), { text });
             }
         }
@@ -466,25 +519,31 @@ async function readStream(res, onText) {
         if (err.name === 'AbortError') return { text, calls, serverOutputs, serverErrors, aborted: true };
         throw err;
     }
-    return { text, calls, serverOutputs, serverErrors, aborted: false };
+    return { text, calls, serverOutputs, serverErrors, finishReason, aborted: false };
 }
 
 // crypto.randomUUID exists only in a secure context; plain-http servers have none.
 const newId = () => globalThis.crypto?.randomUUID?.() ?? Date.now().toString(36) + Math.random().toString(36).slice(2);
 
-async function turn(messages, onText, signal, step = 0) {
+const PAUSES = ['spend-limit', 'repeated-failure'];
+// A pause is thrown with the messages so far, so the page keeps the finished work for Continue.
+const pausedWith = (messages, reason) => Object.assign(new Error('Paused'), { code: 'CHAT_PAUSED', reason, messages });
+
+// `resume` goes on this one post, never on the ones the loop makes after it.
+async function turn(messages, onText, signal, step = 0, resume = false) {
     const res = await fetch('/api/models/go_everyday/_chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages, system: SYSTEM, tools: CLIENT_TOOLS }),
+        body: JSON.stringify({ messages, system: SYSTEM, tools: CLIENT_TOOLS, resume: resume || undefined }),
         signal
     });
     if (!res.ok) {
-        // A refusal is JSON ({ statusCode, error, message }), not a stream.
+        // A refusal is JSON ({ statusCode, error, message, data? }), not a stream.
         const body = await res.json().catch(() => null);
+        if (body?.data?.code === 'CHAT_PAUSED') throw pausedWith(messages, body.data.reason);
         throw Object.assign(new Error(body?.message || `HTTP ${res.status}`), { status: res.status });
     }
-    const { text, calls, serverOutputs, serverErrors, aborted } = await readStream(res, onText);
+    const { text, calls, serverOutputs, serverErrors, finishReason, aborted } = await readStream(res, onText);
     const parts = text ? [{ type: 'text', text }] : [];
     let ranMine = false;
     for (const c of calls) {
@@ -498,25 +557,35 @@ async function turn(messages, onText, signal, step = 0) {
         if (mine) ranMine = true;
         parts.push({ type: `tool-${c.toolName}`, toolCallId: c.toolCallId, state: 'output-available', input: c.input, output });
     }
-    const next = [...messages, { id: newId(), role: 'assistant', parts }];
+    const next = [...messages, { id: newId(), role: 'assistant', parts, metadata: { finishReason } }];
+    if (PAUSES.includes(finishReason)) throw pausedWith(next, finishReason);
+    if (finishReason === 'length') return next;   // cut off: the person continues it, never the loop
     if (aborted || !ranMine || step >= 6) return next;   // at most six continuations, as in the React hook
     return turn(next, onText, signal, step + 1);
 }
 
 // Wiring: one controller per user turn, so Stop cancels the turn and every step after it.
 let controller = null;
-async function send(text) {
+async function run(messages, resume = false) {
     controller = new AbortController();
-    const messages = [...history, { id: newId(), role: 'user', parts: [{ type: 'text', text }] }];
     try {
-        history = await turn(messages, renderReply, controller.signal);
+        history = await turn(messages, renderReply, controller.signal, 0, resume);
+        if (history.at(-1).metadata?.finishReason === 'length') {
+            showContinue('This reply reached its output limit before it finished.', () => send('Continue'));
+        }
     } catch (err) {
+        if (err.code === 'CHAT_PAUSED') {
+            history = err.messages;
+            showContinue(err.reason === 'spend-limit' ? 'Paused: this request reached its spending limit.' : 'Paused: the same step kept failing.', () => run(history, true));
+            return;
+        }
         // A Stop before the response arrived rejects fetch with AbortError: a stop, not a failure.
         if (err.name !== 'AbortError') showError(err.status, err.message);   // 402 budget; 401 signed out; 403 AI not enabled for this user
     } finally {
         controller = null;
     }
 }
+const send = (text) => run([...history, { id: newId(), role: 'user', parts: [{ type: 'text', text }] }]);
 stopButton.onclick = () => controller?.abort();
 ```
 
