@@ -330,7 +330,7 @@ chat.clearError(); chat.regenerate();
 
 ### Paused requests
 
-**2027.1.0+** (I5-13897). A request is one user message and everything the chat does to answer it, the page's automatic continuations included. The server pauses one that reaches the tenant's spending limit per chat request (Administration > AI > Setup), or whose model makes the same failing call five times in a row. The page learns of it in two places:
+**2027.1.0+** (I5-13897). A request is one user message and everything the chat does to answer it, the page's automatic continuations included. The server pauses one that reaches the tenant's spending limit per chat request (Administration > AI > Allowances), or whose model makes the same failing call five times in a row. The page learns of it in two places:
 
 - The turn that reached it ends with `finishReason` `spend-limit` or `repeated-failure` in the reply's `metadata` (`messageMetadata` on the `finish` event).
 - The next post of that request is refused with a **409** whose body carries `data.code` `CHAT_PAUSED` and `data.reason`, the same two values.
