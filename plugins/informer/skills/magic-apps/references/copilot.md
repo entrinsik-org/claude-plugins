@@ -69,7 +69,7 @@ export function useCopilot({ model, system, getContext }) {
         sendAutomaticallyWhen: (o) => {
             // A hard ceiling: a tool loop that never settles must not bill a request every few seconds.
             if (autoSends.current >= MAX_AUTO_SENDS) return false;
-            if (isPaused(o.messages.at(-1))) return false;   // the person continues it, never the page
+            if (waitsOnPerson(o.messages.at(-1))) return false;   // the person continues it, never the page
             const go = lastAssistantMessageIsCompleteWithToolCalls(o) || lastAssistantMessageIsCompleteWithApprovalResponses(o);
             if (go) autoSends.current += 1;
             return go;
@@ -85,7 +85,7 @@ export function useCopilot({ model, system, getContext }) {
 
     // Busy spans the gap between tool steps: after a tool answers, the SDK sends the
     // next request by itself, and treating that beat as "done" makes UI flash in and out.
-    const continuing = chat.status === 'ready' && chat.messages.length > 0 && !isPaused(chat.messages.at(-1)) &&
+    const continuing = chat.status === 'ready' && chat.messages.length > 0 && !waitsOnPerson(chat.messages.at(-1)) &&
         (lastAssistantMessageIsCompleteWithToolCalls({ messages: chat.messages }) ||
          lastAssistantMessageIsCompleteWithApprovalResponses({ messages: chat.messages }));
     const busy = chat.status === 'submitted' || chat.status === 'streaming' || continuing;
@@ -106,6 +106,8 @@ export function useCopilot({ model, system, getContext }) {
 }
 
 const isPaused = (m) => ['spend-limit', 'repeated-failure'].includes(m?.metadata?.finishReason);
+const isCutOff = (m) => m?.metadata?.finishReason === 'length';   // see Cut-off replies
+const waitsOnPerson = (m) => isPaused(m) || isCutOff(m);
 ```
 
 Two more rules:
@@ -349,6 +351,13 @@ const paused = isPauseRefusal(chat.error) || (!chat.error && isPaused(chat.messa
 - **Don't offer Try again here.** The same words sent again stay part of the paused request for up to six hours, so `regenerate()` is refused too, and it drops the finished work. A message with other words starts a new request.
 - **Give every message an `id`** (`useChat` does). The server knows an unsaved chat by its first message's id; without one the limit holds only within a single post.
 
+### Cut-off replies
+
+**2027.1.0+** (I5-13891). A reply that reaches the model's output limit ends with `finishReason` `length` in its `metadata`. A tool call it was still writing never ran, and the server fails it (`tool-output-error`) just before the `finish` event.
+
+- **The page never goes on by itself**, even when every call has its answer: the next reply can reach the same limit, again and again. `waitsOnPerson` in the hook above holds it.
+- **Continue is a new message.** Show "This reply reached its output limit before it finished." with a **Continue** button that calls `send('Continue')`. `resume()` is for a paused request: it posts the reply back as the last message, and a model can refuse a chat that ends on its own words.
+
 ### Session loss
 
 A session can end mid-use, and every request then fails quietly one by one. Route every App fetch through one helper that fires a single signed-out event on a 401, and show one "You're signed out" screen with a Sign in action. To probe whether the session is still alive, fetch an App route with `redirect: 'manual'`: an ended session answers with a redirect to sign in, and `manual` turns that into a plain failed response instead of a CORS error. An installed PWA also needs its service worker to serve the cached shell on an off-origin redirect, or the standalone window goes blank.
@@ -459,7 +468,7 @@ The stream is `text/event-stream` with CRLF framing: events are separated by `\r
 | `tool-output-available` | A server tool returned, including one that failed inside its handler: `output` is then `{ error, statusCode?, code? }` | `toolCallId`, `output` |
 | `tool-output-error` | The call never reached a handler (after `tool-input-error`) | `toolCallId`, `errorText` |
 | `tool-approval-request` | A server tool needs approval | `approvalId`, `toolCallId` |
-| `finish-step` / `finish` | A step / the stream ended | `finish`: `messageMetadata.finishReason`, `spend-limit` or `repeated-failure` on a [paused request](#paused-requests) (**2027.1.0+**) |
+| `finish-step` / `finish` | A step / the stream ended | `finish`: `messageMetadata.finishReason`, `spend-limit` or `repeated-failure` on a [paused request](#paused-requests), `length` on a [cut-off reply](#cut-off-replies) (**2027.1.0+**) |
 | `error` | Stream error | `errorText` |
 
 A vanilla App runs the tool loop itself. `tool-input-available` fires for every valid tool call, including the ones the server runs (`functions`, `toolkitIds`, `appIds`), which are followed by their own `tool-output-available`. A call with malformed input arrives as `tool-input-error` instead, followed by `tool-output-error`. After the stream ends, append the assistant message with **every** call as a `tool-<name>` part: state `output-available` with the output (the server's for its tools, yours for yours), or state `output-error` with `errorText` for a call that errored, so the model sees the failure instead of an empty result. Run only your own tools, and post again if you ran any. Keep the same six-step ceiling.
