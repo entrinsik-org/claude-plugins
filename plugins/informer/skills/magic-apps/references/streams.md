@@ -7,6 +7,8 @@
 > **Availability:** Informer **2026.1.4+** (I5-12979). On older servers the handler bag has no `uploads` / `downloads` and the page has no `__INFORMER__.upload` — feature-detect (`if (!uploads)` in a handler, `typeof __INFORMER__.upload === 'function'` on the page) rather than compare versions; there is no `platform.capabilities` flag for streams. The page helper is injected by the server into every deployed app page, so it does not depend on the Vite plugin version; the **dev-server emulation** needs `@entrinsik/vite-plugin-informer` **2.10.0+** (see [Local development](#local-development)).
 >
 > **2026.1.4+** (I5-13030, phase 2; every released build carries it, only unreleased preview builds had phase 1 alone): transfer events (`onEvent`, `task.created`), the `412` resend, `__INFORMER__.streams` (`list()` / `status()` / `discard()`), the listing and discard routes, and forwarding a staged stream to an integration (`context.<slot>.request()` with a handle as `data` / in `form`, or `into`). Feature-detect on the page with `typeof __INFORMER__.streams === 'object'`; a handler on a phase 1 build learns it the hard way — the handle's methods cannot cross the isolate boundary, so `request()` throws a `… could not be cloned` error rather than forwarding anything. The dev emulation of phase 2 needs plugin **2.12.0+**.
+>
+> **2027.2.0+** (I5-13870): a refusal of a handle call that a server route lets escape answers its own status (`500` before), and a busy `extractText()`'s error carries `retryAfter`. No flag to detect: catch and answer `err.statusCode` yourself on a server that may be older.
 
 ## The model
 
@@ -155,6 +157,26 @@ await upload.discard();
 Reading it back through SQL? Postgres' `encode(data, 'base64')` wraps lines at 76 characters, which the strict check on an `encoding: 'base64'` response body (and `respond()`) rejects as a malformed base64 body — select `translate(encode(data, 'base64'), E'\n', '')`. `base64Decode()` itself tolerates the wrapping.
 
 **Inline reads are the exception.** `text()` / `json()` / `base64()` / `extractText()` are for a config file, a small spreadsheet to inspect, a document to summarize — over `maxInlineBytes` (10 MB) they throw a `413` carrying `data.maxInlineBytes`. Anything headed for a table goes through `copyInto()`; anything headed for a column goes as a parameter.
+
+### When a handle call is refused
+
+`copyInto()`, `text()`, `json()`, `base64()` and `extractText()` throw when the host refuses what the caller sent or holds. The error has `statusCode`, `message` and `data`.
+
+**Let it escape (2027.2.0+).** A server route that does not catch the refusal answers it as it is, with its message and `data`: `412`, `413`, `422`, `429`, and from `extractText()` the reader's `400` and `503` (the `503` with a `Retry-After` header). Any other stream failure a route lets escape answers `500` with its message. Below 2027.2.0 every escaped refusal answers `500`, so catch it there and answer `err.statusCode` yourself.
+
+**Catch it only to answer something else.** A busy reader's `503` carries `retryAfter` (**2027.2.0+**): the seconds to wait, a number. A `400` carries none, since no wait mends it, and so does every error below 2027.2.0, so fall back to about 30 seconds when it is absent.
+
+```javascript
+try {
+    return { body: { text: await upload.extractText() } };
+} catch (err) {
+    // busy: tell the page when to ask again
+    if (err.statusCode === 503) return { status: 202, body: { reading: true, askAgainIn: err.retryAfter ?? 30 } };
+    throw err;
+}
+```
+
+The bare `extractText(base64, contentType)` helper throws the same `400` and `503`, in a route, an MCP tool and a channel actor alike.
 
 ## The handler: `downloads.create()`
 
