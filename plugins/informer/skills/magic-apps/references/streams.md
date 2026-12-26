@@ -7,6 +7,8 @@
 > **Availability:** Informer **2026.1.4+** (I5-12979). On older servers the handler bag has no `uploads` / `downloads` and the page has no `__INFORMER__.upload` — feature-detect (`if (!uploads)` in a handler, `typeof __INFORMER__.upload === 'function'` on the page) rather than compare versions; there is no `platform.capabilities` flag for streams. The page helper is injected by the server into every deployed app page, so it does not depend on the Vite plugin version; the **dev-server emulation** needs `@entrinsik/vite-plugin-informer` **2.10.0+** (see [Local development](#local-development)).
 >
 > **2026.1.4+** (I5-13030, phase 2; every released build carries it, only unreleased preview builds had phase 1 alone): transfer events (`onEvent`, `task.created`), the `412` resend, `__INFORMER__.streams` (`list()` / `status()` / `discard()`), the listing and discard routes, and forwarding a staged stream to an integration (`context.<slot>.request()` with a handle as `data` / in `form`, or `into`). Feature-detect on the page with `typeof __INFORMER__.streams === 'object'`; a handler on a phase 1 build learns it the hard way — the handle's methods cannot cross the isolate boundary, so `request()` throws a `… could not be cloned` error rather than forwarding anything. The dev emulation of phase 2 needs plugin **2.12.0+**.
+>
+> **2027.2.0+** (I5-13870): a server route that lets a handle call's refusal escape answers the refusal's own status (`413`, `422`, `429`, and `extractText()`'s `400` / `503`; `500` before), and the error of an `extractText()` `503` carries `retryAfter`. No flag to detect: catch and answer `err.statusCode` yourself on a server that may be older.
 
 ## The model
 
@@ -112,7 +114,7 @@ Behind it: `GET …/_uploads` and `GET …/_downloads` list the caller's own sta
 export const config = { timeout: 120000 };
 
 export async function POST({ request, uploads, query }) {
-    const upload = await uploads.get(request.body.uploadId);   // 404 not yours · 409 not sealed
+    const upload = await uploads.get(request.body.uploadId);   // throws 404 not yours · 409 not sealed; uncaught, the page gets a 500
     await query('CREATE TEMP TABLE staging (LIKE orders INCLUDING ALL)');
     const { rowCount } = await upload.copyInto('staging', { format: 'csv', header: true });
     await query(`
@@ -155,6 +157,29 @@ await upload.discard();
 Reading it back through SQL? Postgres' `encode(data, 'base64')` wraps lines at 76 characters, which the strict check on an `encoding: 'base64'` response body (and `respond()`) rejects as a malformed base64 body — select `translate(encode(data, 'base64'), E'\n', '')`. `base64Decode()` itself tolerates the wrapping.
 
 **Inline reads are the exception.** `text()` / `json()` / `base64()` / `extractText()` are for a config file, a small spreadsheet to inspect, a document to summarize — over `maxInlineBytes` (10 MB) they throw a `413` carrying `data.maxInlineBytes`. Anything headed for a table goes through `copyInto()`; anything headed for a column goes as a parameter.
+
+### When a handle call is refused
+
+A handle call throws when the host refuses what the caller sent or holds. The error has `statusCode`, `message` and `data`:
+
+- **Reading an upload:** `413` past `maxInlineBytes`, `422` from `json()` on bytes that are not JSON and from `text()` with an unknown encoding. `extractText()` adds the reader's own: `400` for a file it cannot read or that passes its limits, `503` for one it could not read in the time left, or right now.
+- **Staging and filling a download:** `429` from `downloads.create()` / `downloads.fromUpload()` past `maxStreamsPerUser`, `413` past `maxStagedBytesPerUser`, and `413` from `write()` / `writeRows()` / `fromQuery()` / `end()` past `maxUploadBytes`.
+
+**Let it escape (2027.2.0+).** A server route that does not catch one of these answers it as it is, with its message and `data` (the `503` with a `Retry-After` header). Any other stream failure a route lets escape answers `500` with its message: a `404` or `409` from `uploads.get()`, a bad option's `400`, and an `into` fill's `413` or `429`, which comes from the integration call and not from a handle. A run restores only its first 64 refused handle calls, the ones it caught included; a later one let escape answers `500`. Below 2027.2.0 every handle refusal let escape answers `500`, so catch it there and answer `err.statusCode` yourself.
+
+**Catch it only to answer something else.** The reader's `503` carries `retryAfter` (**2027.2.0+**): the seconds to wait, a number. A `400` carries none, since no wait mends it. Below 2027.2.0 no error does, so fall back to about 30 seconds when it is absent.
+
+```javascript
+try {
+    return { text: await upload.extractText() };
+} catch (err) {
+    // not read in time: tell the page when to ask again
+    if (err.statusCode === 503) return { status: 202, body: { reading: true, askAgainIn: err.retryAfter ?? 30 } };
+    throw err;
+}
+```
+
+The bare `extractText(base64, contentType)` helper throws the same `400` and `503`, with the same `retryAfter`, in a route, an MCP tool and a channel actor alike. A server route that lets one of the helper's escape already answers it as it is from **2026.2.0**.
 
 ## The handler: `downloads.create()`
 
@@ -281,11 +306,11 @@ try {
 | Status | Meaning | Payload |
 |---|---|---|
 | `400` | An `into` target that is neither a download handle nor `'upload'`, a download handle sent as a request body, `data` and `form` both set, a staged stream on an invocation with no identified caller, or a header the stream owns set by the caller to a different value | |
-| `404` | No such stream, or it belongs to another app or user | |
-| `409` | The upload has not been sealed by the page yet, a chunk arrived after sealing, or an `into` target is already complete or already holds bytes | |
+| `404` | No such stream, or it belongs to another app or user. Let it escape and the page gets a `500`: catch it to answer `404` | |
+| `409` | The upload has not been sealed by the page yet, a chunk arrived after sealing, or an `into` target is already complete or already holds bytes. Let it escape and the page gets a `500`, as with a `404` | |
 | `412` | Sealing found missing chunks | `data.missing` (at most 50) — the helper resends just those, once |
 | `413` | Over `maxUploadBytes` (upload, download, or an `into` fill), `maxChunkBytes`, `maxInlineBytes`, or `maxStagedBytesPerUser` | `data.<limit>` |
-| `422` | A chunk's number or length disagrees with the declared geometry | |
+| `422` | A chunk's number or length disagrees with the declared geometry, `json()` on bytes that are not JSON, `text()` with an unknown encoding, or `write()` given neither a string nor bytes | |
 | `429` | The viewer already holds `maxStreamsPerUser` open streams in this app | `data.maxStreamsPerUser` |
 | `502` | An `into` upstream delivered a short body, no body at all (a redirect), or a body that could not be staged; or the upstream could not be reached | `data.declaredBytes` / `data.receivedBytes` on a short body; `data.upstreamStatus` is the `502` itself |
 
@@ -314,6 +339,7 @@ The Vite plugin (**2.10.0+**) stands in for the harness: an in-memory store behi
 | bytea parameter → binary bind | a `\x…` hex string (Postgres' text-format bytea input) — same rows, slower |
 | `fromQuery()` → pg query stream | rows read through `query()` and encoded locally |
 | `extractText()` | **unavailable** — throws a named error |
+| a handle refusal a route lets escape answers its own status (**2027.2.0+**) | answers `500` with the message — test it against a deployment |
 | forwarding streams host → upstream | the staged bytes ride the integration request route's base64 envelope, which holds at most ~37.5 MB (`DEV_FORWARD_MAX_BYTES`); a larger file throws a named error — test it against a deployment |
 | `into` fill | bounded by `maxUploadBytes` and gated at `< 300` as production is; refuses a download handle as the body and caller-set stream headers the same way |
 | a staged push never follows a redirect: without `into` the `3xx` resolves, with `into` it is a `502` | the push rides a plain base64 body, so redirects **are** followed; an `into` call that still meets a `3xx` throws with that status as both `statusCode` and `data.upstreamStatus` — test redirect handling against a deployment |
